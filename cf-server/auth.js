@@ -621,7 +621,8 @@ async function handleCreateCharacter(request, env, json, user) {
         id,
         name,
         greeting,
-        systemPrompt,
+        // Only the length crosses the wire; the prompt itself stays here.
+        systemPromptChars: systemPrompt.length,
         avatar,
         owner_id: user.id,
         remote: true,

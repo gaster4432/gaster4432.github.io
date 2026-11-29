@@ -16,6 +16,7 @@ import {
   resolveSession,
 } from "./auth.js";
 import { writeLog } from "./logging.js";
+import { DEFAULT_CHARACTER_ID, DEFAULT_CHARACTERS } from "./default-characters.js";
 
 // OpenAI-compatible chat backend. Config lives in cf-server/wrangler.toml:
 // [vars] for the endpoint, model and roleplay sampling; the API key is an
@@ -211,22 +212,62 @@ async function handleCharacters(request, env) {
     return json({ error: "Not found" }, 404);
   }
 
-  if (!env.DB) {
-    return json({ error: "Database not configured" }, 503);
-  }
-
   try {
-    const result = await env.DB.prepare(`
-      SELECT id, name, greeting, systemPrompt, avatar, created_at, owner_id
-      FROM characters
-      ORDER BY created_at ASC
-    `).all();
+    // Built-ins live in code; shared characters live in D1. Either way only
+    // metadata is returned — the system prompt itself never leaves the server.
+    const list = [];
+    for (const [id, c] of Object.entries(DEFAULT_CHARACTERS)) {
+      list.push({
+        id,
+        builtin: true,
+        name: c.name,
+        greeting: c.greeting || "",
+        avatar: c.avatar || "",
+        systemPromptChars: (c.systemPrompt || "").length,
+        created_at: "",
+      });
+    }
 
-    return json({ characters: result.results ?? [] });
+    if (env.DB) {
+      const result = await env.DB.prepare(`
+        SELECT id, name, greeting, avatar, created_at, systemPrompt
+        FROM characters
+        ORDER BY created_at ASC
+      `).all();
+
+      for (const row of result.results ?? []) {
+        list.push({
+          id: row.id,
+          builtin: false,
+          name: row.name,
+          greeting: row.greeting || "",
+          avatar: row.avatar || "",
+          systemPromptChars: (row.systemPrompt || "").length,
+          created_at: row.created_at || "",
+        });
+      }
+    }
+
+    return json({ characters: list });
   } catch (error) {
     console.error("[characters] query failed:", error);
     return json({ error: "Character query failed" }, 500);
   }
+}
+
+/** Look a character up by id, preferring built-ins over the shared DB. */
+async function resolveCharacter(env, id) {
+  if (typeof id !== "string" || !id.trim()) return null;
+  const key = id.trim().slice(0, 64);
+  const builtin = DEFAULT_CHARACTERS[key];
+  if (builtin) return builtin;
+  if (!env.DB) return null;
+  const row = await env.DB.prepare(
+    "SELECT id, name, greeting, systemPrompt FROM characters WHERE id = ?"
+  )
+    .bind(key)
+    .first();
+  return row ? { ...row, id: row.id || key } : null;
 }
 
 /**
@@ -260,7 +301,8 @@ async function handleChat(request, env, context = {}) {
 
   const {
     message,
-    character,
+    characterId,
+    character: legacyCharacter,
     history,
     model,
     continue: continueRequested,
@@ -276,8 +318,25 @@ async function handleChat(request, env, context = {}) {
     );
   }
 
-  if (!character || typeof character !== "object") {
-    return json({ error: "character required" }, 400);
+  // The browser sends only an id. A legacy `character` object is ignored in
+  // full: its name, greeting and system prompt are never trusted. If an old
+  // client still sends one we only look at its id (if any), and fall back to
+  // the built-in character when there is no id at all.
+  const legacyId =
+    legacyCharacter && typeof legacyCharacter.id === "string"
+      ? legacyCharacter.id
+      : "";
+  const requestedId =
+    typeof characterId === "string" && characterId.trim()
+      ? characterId.trim()
+      : legacyId || DEFAULT_CHARACTER_ID;
+
+  const character = await resolveCharacter(env, requestedId);
+  if (!character) {
+    return json(
+      { error: "character_not_found", characterId: requestedId.slice(0, 64) },
+      404
+    );
   }
 
   /* A continuation carries no new user message. The whole context is sent

@@ -46,8 +46,10 @@ function messageTokens(content) {
  * alongside history — reserving only for history lets a max-length message
  * push the request over the model's window.
  */
-function conversationRoomFor(systemPrompt, greeting) {
-  let used = messageTokens(systemPrompt) + personaReserveTokens;
+function conversationRoomFor(systemPromptChars, greeting) {
+  // The prompt text never reaches the browser. Budget from the length the
+  // server reported; the worker re-checks against the real prompt anyway.
+  let used = Math.ceil((Number(systemPromptChars) || 0) / budget.charsPerToken) + personaReserveTokens;
   if (greeting) used += messageTokens(greeting);
   return Math.max(0, budget.contextWindow - budget.maxOutputTokens - budget.templateOverhead
     - Math.min(budget.systemReserve, used));
@@ -674,7 +676,7 @@ async function submitCharacter() {
     characters[c.id] = {
       name: c.name,
       greeting: c.greeting || '',
-      systemPrompt: c.systemPrompt || '',
+      systemPromptChars: Number(c.systemPromptChars) || 0,
       avatar: c.avatar || '',
       remote: true,
     };
@@ -695,109 +697,48 @@ async function submitCharacter() {
 }
 
 /* ─── Character import ───
- * Cards are parsed by import.js (window.PKAXImport). A signed-in import is
- * published through the same POST /api/characters the creator uses; if that
- * is skipped, rate-limited or signed out, the card is kept in localStorage.
+ * Cards are parsed by import.js (window.PKAXImport) and published through
+ * POST /api/characters. Characters are server-owned only: there is no local
+ * fallback. Extra fields on a legacy card object are simply ignored.
  */
 
-function genCharId() {
-  return 'imp_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
-}
+async function addImportedCharacter(card) {
+  if (!card || !card.name) throw new Error('That card has no name.');
+  if (!me) throw new Error('Sign in to import — characters are stored on the server.');
 
-function saveLocalCharacter(card) {
-  let custom = loadJSON('pkax_custom_chars', null);
-  if (!custom || typeof custom !== 'object') custom = loadJSON('cf_chat_custom_chars', {});
-  if (!custom || typeof custom !== 'object') custom = {};
+  const r = await api('/api/characters', {
+    method: 'POST',
+    body: JSON.stringify({
+      name: card.name,
+      greeting: card.greeting || '',
+      systemPrompt: card.systemPrompt || '',
+      avatar: card.avatar || ''
+    })
+  });
 
-  const id = genCharId();
-  const record = {
-    name: card.name,
-    greeting: card.greeting || '',
-    systemPrompt: card.systemPrompt || '',
-    avatar: card.avatar || '',
-    alternateGreetings: card.alternateGreetings || [],
-    creatorNotes: card.creatorNotes || '',
-    tags: card.tags || [],
-    creator: card.creator || '',
-    characterVersion: card.characterVersion || '',
-    source: card.source || '',
-    lorebook: card.lorebook || null,
-    imported: true,
-    local: true
-  };
-  custom[id] = record;
-  try {
-    localStorage.setItem('pkax_custom_chars', JSON.stringify(custom));
-  } catch (e) {
-    console.error('[pkax] could not save the imported character:', e);
-    toast('Could not save locally — browser storage is full or blocked.');
+  if (!r.ok || !r.data || !r.data.character) {
+    throw new Error(authMessage(r.data, 'Could not publish the character.'));
   }
-  characters[id] = record;
-  return id;
-}
 
-function afterAddImported(id) {
+  const c = r.data.character;
+  characters[c.id] = {
+    name: c.name,
+    greeting: c.greeting || '',
+    systemPromptChars: Number(c.systemPromptChars) || 0,
+    avatar: c.avatar || '',
+    remote: true,
+  };
   renderCharGrid();
   renderSidebar();
   renderHistoryPanel();
-  selectCharacter(id);
-}
-
-async function addImportedCharacter(card, publish) {
-  if (!card || !card.name) throw new Error('That card has no name.');
-
-  if (publish && me) {
-    const r = await api('/api/characters', {
-      method: 'POST',
-      body: JSON.stringify({
-        name: card.name,
-        greeting: card.greeting || '',
-        systemPrompt: card.systemPrompt || '',
-        avatar: card.avatar || ''
-      })
-    });
-
-    if (r.ok && r.data && r.data.character) {
-      const c = r.data.character;
-      characters[c.id] = {
-        name: c.name,
-        greeting: c.greeting || '',
-        systemPrompt: c.systemPrompt || '',
-        avatar: c.avatar || '',
-        alternateGreetings: card.alternateGreetings || [],
-        creatorNotes: card.creatorNotes || '',
-        tags: card.tags || [],
-        creator: card.creator || '',
-        source: card.source || '',
-        lorebook: card.lorebook || null,
-        remote: true,
-        imported: true
-      };
-      afterAddImported(c.id);
-      toast('Imported "' + c.name + '" and published it.');
-      return;
-    }
-
-    const reason = (r.data && r.data.error) || 'could not publish';
-    toast('Could not publish (' + reason + ') — saved locally instead.');
-  }
-
-  const id = saveLocalCharacter(card);
-  afterAddImported(id);
-
-  if (publish && !me) {
-    toast('Imported "' + card.name + '" — sign in to publish imports.');
-  } else {
-    toast('Imported "' + card.name + '".');
-  }
+  selectCharacter(c.id);
+  toast('Imported "' + c.name + '" and published it.');
 }
 
 function openImportModal() {
   $('importStatus').textContent = '';
   $('importUrl').value = '';
   $('importFile').value = '';
-  $('importPublish').checked = !!me;
-  $('importPublish').disabled = !me;
   openOverlay('importModal');
   $('importUrl').focus();
 }
@@ -809,7 +750,7 @@ async function runImport(work) {
   btn.disabled = true;
   try {
     const card = await work();
-    await addImportedCharacter(card, $('importPublish').checked);
+    await addImportedCharacter(card);
     closeOverlay('importModal');
   } catch (e) {
     status.textContent = (e && e.message) || 'Import failed.';
@@ -1171,10 +1112,20 @@ function pushChatToCloud(chat) {
   }).catch(() => {});
 }
 
+/* Legacy shim: old builds kept characters (and their system prompts) in
+ * localStorage and sent them with every chat request. Those entries are
+ * ignored and cleaned up now. The server is the only source of characters.
+ */
+const LEGACY_CHARACTER_KEYS = ['pkax_custom_chars', 'cf_chat_custom_chars'];
+function ignoreLegacyCharacters() {
+  for (const key of LEGACY_CHARACTER_KEYS) {
+    try { if (localStorage.getItem(key) !== null) localStorage.removeItem(key); } catch (e) {}
+  }
+}
+
 function initCharacters() {
-  let custom = loadJSON('pkax_custom_chars', null);
-  if (custom === null) custom = loadJSON('cf_chat_custom_chars', {});
-  characters = { ...DEFAULT_CHARACTERS, ...(custom && typeof custom === 'object' ? custom : {}) };
+  characters = {};
+  ignoreLegacyCharacters();
 }
 
 async function fetchRemoteCharacters() {
@@ -1187,9 +1138,11 @@ async function fetchRemoteCharacters() {
       if (c && c.id) characters[c.id] = {
         name: c.name || 'Unknown',
         greeting: c.greeting || '',
-        systemPrompt: c.systemPrompt || '',
+        // Legacy servers may still send systemPrompt here — ignore it.
+        systemPromptChars: Number(c.systemPromptChars) || 0,
         avatar: c.avatar || '',
         remote: true,
+        builtin: !!c.builtin,
       };
     }
     renderSidebar();
@@ -1558,7 +1511,7 @@ function buildSendHistory(upToIdx, rawMsg) {
 
   // Budget the incoming message together with history — reserving only for
   // history lets a max-length message push the request over the window.
-  const room = conversationRoomFor(char.systemPrompt || '', char.greeting || '');
+  const room = conversationRoomFor(char.systemPromptChars || 0, char.greeting || '');
   const msgChars = Math.min(
     budget.maxMessageChars,
     Math.floor(Math.max(0, room - budget.perMessageOverhead) / budget.charsPerToken)
@@ -1581,7 +1534,7 @@ function buildSendHistory(upToIdx, rawMsg) {
  */
 function makeContinueBody(continueIdx) {
   const char = characters[currentChar] || {};
-  const room = conversationRoomFor(char.systemPrompt || '', char.greeting || '');
+  const room = conversationRoomFor(char.systemPromptChars || 0, char.greeting || '');
 
   // Everything up to and including the turn being carried on from.
   const result = collectHistory(continueIdx);
@@ -1589,25 +1542,18 @@ function makeContinueBody(continueIdx) {
   return {
     message: '',
     continue: true,
-    character: {
-      name: char.name || 'Assistant',
-      greeting: char.greeting || '',
-      systemPrompt: String(char.systemPrompt || '').slice(0, budget.maxSystemChars),
-    },
+    // The server resolves the character and its system prompt from this id.
+    characterId: currentChar,
     // No incoming turn, so the history may use the whole room.
     history: keepWithinBudget(result, room, 0),
   };
 }
 
 function makeSendBody(msg, sendHistory) {
-  const char = characters[currentChar] || {};
   return {
     message: String(msg || '').trim().slice(0, budget.maxMessageChars),
-    character: {
-      name: char.name || 'Assistant',
-      greeting: char.greeting || '',
-      systemPrompt: String(char.systemPrompt || '').slice(0, budget.maxSystemChars),
-    },
+    // Only the id crosses the wire — never the character or its prompt.
+    characterId: currentChar,
     history: sendHistory,
   };
 }

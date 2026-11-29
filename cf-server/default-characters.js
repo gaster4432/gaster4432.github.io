@@ -1,8 +1,13 @@
-// ─── Character Definitions ───
-// Edit these to add/modify characters. Avatars go in /images/ folder.
+// ─── Server-owned character definitions ───
+// These are the built-in characters. Their prompts never leave the server:
+// GET /api/characters exposes only metadata, and /api/chat resolves by id.
 
-const DEFAULT_CHARACTERS = {
+export const DEFAULT_CHARACTER_ID = "pure-vannila";
+
+export const DEFAULT_CHARACTERS = {
   "pure-vannila": {
+    id: "pure-vannila",
+    builtin: true,
     name: "Pure Vanilla Cookie",
     greeting: "Greetings. My name is Pure Vanilla Cookie. It is a pleasure to meet you.",
     avatar: "../images/pure-vannila.jpg",
