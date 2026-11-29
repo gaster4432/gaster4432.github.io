@@ -2,7 +2,7 @@ name = "cf-log-viewer"
 main = "worker.js"
 compatibility_date = "2026-10-17"
 
-# Logs written by cf-chat (cf/logging.js).
+# Logs written by cf-chat (cf-server/logging.js).
 [[d1_databases]]
 binding = "LOGS_DB"
 database_name = "cf-chat-logs"

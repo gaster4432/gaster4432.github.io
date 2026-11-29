@@ -7,14 +7,14 @@ const WORKER_URL = 'https://cf-chat.archlinuxkid99.workers.dev';
  * same values, so a send on a cold cache is still correctly bounded.
  */
 const BUDGET_FALLBACK = {
-  contextWindow: 131072,
-  maxOutputTokens: 8192,
+  contextWindow: 1024000,
+  maxOutputTokens: 32768,
   templateOverhead: 1024,
-  systemReserve: 8192,
+  systemReserve: 16384,
   perMessageOverhead: 4,
   charsPerToken: 3.5,
   cjkTokensPerChar: 2,
-  maxSystemChars: 16000,
+  maxSystemChars: 32000,
   maxMessageChars: 32000,
 };
 let budget = { ...BUDGET_FALLBACK };

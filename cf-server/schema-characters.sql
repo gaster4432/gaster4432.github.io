@@ -1,6 +1,6 @@
 -- ==========================================
 -- Migration for the EXISTING cf-chat database (characters)
---   npx wrangler d1 execute cf-chat --remote --file=cf/schema-characters.sql
+--   wrangler d1 execute cf-chat --remote --file=cf-server/schema-characters.sql
 --
 -- Run this BEFORE deploying worker code that INSERTs owner_id,
 -- otherwise those inserts fail.

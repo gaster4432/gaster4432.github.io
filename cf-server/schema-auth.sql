@@ -1,6 +1,6 @@
 -- ==========================================
 -- PKAX auth schema — apply to the AUTH_DB database
---   npx wrangler d1 execute cf-chat-auth --remote --file=cf/schema-auth.sql
+--   wrangler d1 execute cf-chat-auth --remote --file=cf-server/schema-auth.sql
 -- ==========================================
 
 -- One row per account. The 64-char session id lives on the user row,

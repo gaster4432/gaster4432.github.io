@@ -17,22 +17,51 @@ import {
 } from "./auth.js";
 import { writeLog } from "./logging.js";
 
-const MODEL = "@cf/zai-org/glm-4.7-flash";
+// OpenAI-compatible chat backend. Config lives in cf-server/wrangler.toml:
+// [vars] for the endpoint, model and roleplay sampling; the API key is an
+// OPENAI_API_KEY Worker secret so it never lands in the repository.
+const DEFAULT_BASE_URL = "https://openrouter.ai/api/v1";
+const DEFAULT_MODEL = "baidu/ernie-5.5-flash-preview:free";
+
+function chatConfig(env) {
+  const base = String(env.OPENAI_BASE_URL || DEFAULT_BASE_URL).replace(/\/+$/, "");
+  const model = String(env.OPENAI_MODEL || DEFAULT_MODEL);
+  // The API key is only ever read from the Worker secret.
+  const key = String(env.OPENAI_API_KEY || "").trim();
+
+  // Roleplay sampling. OpenRouter lists temperature, top_p and
+  // reasoning_effort for this model. Penalty params are NOT in the model's
+  // supported_parameters list, so they are deliberately not sent.
+  const number = (value, fallback) => {
+    const n = Number(value);
+    return Number.isFinite(n) ? n : fallback;
+  };
+  return {
+    base,
+    model,
+    key,
+    url: base + "/chat/completions",
+    temperature: number(env.RP_TEMPERATURE, 1.0),
+    topP: number(env.RP_TOP_P, 0.95),
+    reasoningEffort: String(env.RP_REASONING_EFFORT || "none"),
+  };
+}
 
 /* ─── Context budget ───
- * CONTEXT_WINDOW is the docs-verified limit for @cf/zai-org/glm-4.7-flash.
- * This endpoint previously advertised 262144, which is 2x the real window.
- * Budget = window - output reserve - chat-template overhead - system prompt.
+ * Verified from OpenRouter's /api/v1/models entry for
+ * baidu/ernie-5.5-flash-preview:free: context_length = 1,024,000.
+ * Use the whole window — only the reply reserve, template framing and a
+ * ceiling for the system prompt + greeting are deducted.
  */
-const CONTEXT_WINDOW = 131072;
-const MAX_OUTPUT_TOKENS = 8192;   // sent explicitly so the reserve is real
-const TEMPLATE_OVERHEAD = 1024;   // GLM chat template + role markers
-const SYSTEM_RESERVE = 8192;      // ceiling for system prompt + greeting
+const CONTEXT_WINDOW = 1024000;
+const MAX_OUTPUT_TOKENS = 32768;  // generous RP replies; far below the 921,600 cap
+const TEMPLATE_OVERHEAD = 1024;   // role markers + framing
+const SYSTEM_RESERVE = 16384;     // ceiling for system prompt + greeting
 const PER_MESSAGE_OVERHEAD = 4;   // role marker + delimiters
 
 /* Estimator constants. Deliberately pessimistic so estimate >= actual for any
- * input, which makes the budget a hard guarantee rather than a guess. GLM's
- * tokenizer is not public, so exact counting is not possible here.
+ * input, which makes the budget a hard guarantee rather than a guess. The
+ * upstream tokenizer is not public, so exact counting is not possible here.
  */
 const CHARS_PER_TOKEN = 3.5;
 const CJK_TOKENS_PER_CHAR = 2;
@@ -44,20 +73,16 @@ const CJK_TOKENS_PER_CHAR = 2;
 const DENSE_RE =
   /[\u1100-\u11FF\u2E80-\uA4CF\uA960-\uA97F\uAC00-\uD7A3\uF900-\uFAFF\uFE30-\uFE4F\uFF00-\uFF60\uFFE0-\uFFE6]|[\u{20000}-\u{3FFFF}]/gu;
 
-const MAX_SYSTEM_CHARS = 16000;
+const MAX_SYSTEM_CHARS = 32000;
 const MAX_MESSAGE_CHARS = 32000;
 
 // How much chat text to keep per log row. Full enough to read the exchange,
 // small enough that a marathon session cannot bloat the logs database.
 const MAX_LOG_TEXT = 1500;
 
-/* Reasoning adds ~4-8s of latency before the first token, because the
- * hidden thinking phase emits nothing the browser can render. Flip this to
- * true for hard questions. GLM-4.7-Flash exposes it as
- * chat_template_kwargs.enable_thinking (there is no reasoning_effort on
- * this model — that field belongs to GLM-5.2).
+/* Reasoning behaviour is controlled by the upstream model/provider. This
+ * worker does not send GLM-specific sampling flags to an OpenAI endpoint.
  */
-const ENABLE_THINKING = false;
 
 function estimateTokens(text) {
   if (typeof text !== "string" || text.length === 0) return 0;
@@ -241,9 +266,12 @@ async function handleChat(request, env, context = {}) {
     continue: continueRequested,
   } = body ?? {};
 
-  if (!env.AI || typeof env.AI.run !== "function") {
+  const cfg = chatConfig(env);
+  const selectedModel = cfg.model;
+
+  if (!cfg.key) {
     return json(
-      { error: "Workers AI binding AI is not configured" },
+      { error: "Chat API key is not configured on the server" },
       503
     );
   }
@@ -263,8 +291,7 @@ async function handleChat(request, env, context = {}) {
     return json({ error: "message required" }, 400);
   }
 
-  // Only allow the configured Workers AI model.
-  const selectedModel = MODEL;
+  // Only the configured model is accepted; clients cannot pick a different one.
 
   // Log what the user actually asked for, not just "POST /api/chat -> 200".
   let loggedText = text;
@@ -291,15 +318,10 @@ async function handleChat(request, env, context = {}) {
     inputChars: loggedText.length,
   }, ctx);
 
-  if (model && model !== selectedModel) {
-    return json(
-      {
-        error: `Unsupported model. Use ${selectedModel}.`,
-        model: selectedModel,
-      },
-      400
-    );
-  }
+  // There is only one backend now. A stale client may still send the old
+  // Workers AI model id — ignore the hint instead of rejecting the request.
+  // (Kept as a named variable so the intent is obvious to future readers.)
+  void model;
 
   // Persona is loaded server-side from the session, never read from the
 // request body — a user cannot spoof another account's persona or push it
@@ -358,25 +380,37 @@ const greeting =
     });
   }
 
-  // Workers AI accepts a stream of model-generated events.
-  let aiStream;
-
+  // OpenAI-compatible streaming chat completions. The upstream SSE body is
+  // pumped below and re-emitted to the browser as our own SSE stream.
+  let upstream;
   try {
-    aiStream = await env.AI.run(selectedModel, {
-      messages,
-      stream: true,
-      max_tokens: MAX_OUTPUT_TOKENS,
-      chat_template_kwargs: {
-        enable_thinking: ENABLE_THINKING,
-        clear_thinking: false,
+    upstream = await fetch(cfg.url, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: "Bearer " + cfg.key,
+        // OpenRouter uses these for its public app leaderboard; harmless
+        // when a different OpenAI-compatible endpoint is configured.
+        "HTTP-Referer": "https://gaster4432.github.io/",
+        "X-Title": "PKAX Web",
       },
+      body: JSON.stringify({
+        model: selectedModel,
+        messages,
+        stream: true,
+        max_tokens: MAX_OUTPUT_TOKENS,
+        temperature: cfg.temperature,
+        top_p: cfg.topP,
+        // Hidden reasoning only adds latency for roleplay; off by default.
+        reasoning_effort: cfg.reasoningEffort,
+      }),
     });
   } catch (error) {
-    console.error("[chat] Workers AI request failed:", error);
+    console.error("[chat] upstream request failed:", error);
     writeLog(env, {
       level: "error",
       category: "chat",
-      message: "upstream_ai_error: " + String((error && error.message) || error),
+      message: "upstream_network_error: " + String((error && error.message) || error),
       path: "/api/chat",
       status: 502,
       model: selectedModel,
@@ -391,13 +425,46 @@ const greeting =
       {
         error: error instanceof Error
           ? error.message
-          : "Workers AI request failed",
+          : "Chat API request failed",
         code: "upstream_error",
         model: selectedModel,
       },
       502
     );
   }
+
+  if (!upstream.ok) {
+    const detail = (await upstream.text().catch(() => "")).slice(0, 500);
+    const message = `Upstream ${upstream.status}: ${detail}`;
+    // 429/5xx are transient, so 502 asks the browser to retry. A 401/403/400
+    // is permanent — fail fast with 400 instead of making the user stare at
+    // "generating" through five pointless retries.
+    const retryable = upstream.status === 429 || upstream.status >= 500;
+    writeLog(env, {
+      level: "error",
+      category: "chat",
+      message: "upstream_rejected: " + message,
+      path: "/api/chat",
+      status: upstream.status,
+      model: selectedModel,
+      userId: user ? user.id : null,
+      username: user ? user.username : null,
+      authenticated: !!user,
+      inputChars: inputChars,
+      errorCode: retryable ? "upstream_error" : "upstream_rejected",
+    }, ctx);
+
+    return json(
+      {
+        error: message,
+        code: retryable ? "upstream_error" : "upstream_rejected",
+        model: selectedModel,
+      },
+      retryable ? 502 : 400
+    );
+  }
+
+  const aiStream = upstream.body;
 
   if (!(aiStream instanceof ReadableStream)) {
     writeLog(env, {
@@ -413,7 +480,7 @@ const greeting =
 
     return json(
       {
-        error: "Workers AI did not return a readable stream",
+        error: "The upstream API did not return a readable stream",
         code: "upstream_error",
         model: selectedModel,
       },
@@ -460,8 +527,8 @@ const greeting =
           return;
         }
 
-        // Handle either Workers AI native stream events
-        // or OpenAI-compatible chat completion events.
+        // OpenAI-compatible chat completion deltas. The other shapes are
+        // tolerated for providers that wrap the stream differently.
         const content =
           event?.choices?.[0]?.delta?.content ??
           event?.response ??
@@ -478,7 +545,7 @@ const greeting =
           const message =
             typeof event.error === "string"
               ? event.error
-              : event.error.message ?? "Workers AI stream error";
+              : event.error.message ?? "Upstream stream error";
 
           sendError(message);
         }
@@ -642,21 +709,21 @@ async function route(request, env, url, ctx) {
     }
 
     if (url.pathname === "/api/models") {
+      const cfg = chatConfig(env);
       return json({
-        models: [MODEL],
+        models: [cfg.model],
         capabilities: {
-          [MODEL]: {
-            // GLM-4.7-Flash is text-only. GLM-5.3-Flash is the first
-            // GLM-family model on Workers AI with vision.
+          [cfg.model]: {
             vision: false,
             streaming: true,
             functionCalling: true,
-            reasoning: ENABLE_THINKING,
+            reasoning: false,
             contextWindow: CONTEXT_WINDOW,
             maxOutputTokens: MAX_OUTPUT_TOKENS,
           },
         },
-        provider: "cloudflare-workers-ai",
+        provider: "openai-compatible",
+        endpoint: cfg.base,
         // Single source of truth for the client's budgeting so the two
         // implementations cannot drift apart.
         budget: {
