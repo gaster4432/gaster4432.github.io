@@ -2,26 +2,11 @@ name = "cf-chat"
 main = "worker.js"
 compatibility_date = "2026-10-17"
 
-# ─────────────────────────────────────────────────────────────
-# Chat backend configuration
-#
-# Chat calls an OpenAI-compatible endpoint. Here that is OpenRouter
-# with a free ERNIE 5.5 Flash Preview model (1,024,000-token context).
-#
-#   OPENAI_API_KEY — Worker secret (required)
-#       wrangler secret put OPENAI_API_KEY
-#
-# Never put the key in this file: GitHub push protection rejects commits
-# containing API keys, and a secret is safer than a committed value.
-# RP_* values are the roleplay sampling defaults; change here, no
-# redeploy of the client needed.
-# ─────────────────────────────────────────────────────────────
-[vars]
-OPENAI_BASE_URL = "https://openrouter.ai/api/v1"
-OPENAI_MODEL = "baidu/ernie-5.5-flash-preview:free"
-RP_TEMPERATURE = "1.0"
-RP_TOP_P = "0.95"
-RP_REASONING_EFFORT = "none"
+# Cloudflare Workers AI — @cf/zai-org/glm-4.7-flash (131,072-token context).
+# No external API key is needed: inference runs on the AI binding below.
+
+[ai]
+binding = "AI"
 
 # D1 Database — characters (existing)
 [[d1_databases]]
