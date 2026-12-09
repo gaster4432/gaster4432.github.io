@@ -35,9 +35,9 @@ state/
 /*.tar.gz
 /*.zip
 
-# Peek Remote — Tauri build output and generated schema
-/peek-remote/src-tauri/target/
-/peek-remote/src-tauri/gen/
+# Peek Desktop build output
+/peek-desktop/dist/
+/peek-desktop/native/input-helper/target/
 
 # Rust build output in workspace members built in-place
 target/

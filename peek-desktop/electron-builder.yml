@@ -1,0 +1,56 @@
+appId: io.github.gaster4432.peekdesktop
+productName: Peek Desktop
+copyright: Copyright (c) 2026 Gaster 4432
+
+directories:
+  output: dist
+  buildResources: build
+
+files:
+  - src/**/*
+  - build/icon.ico
+  - build/icon.png
+  - package.json
+
+extraResources:
+  - from: native/input-helper/target/release
+    to: input-helper
+    filter:
+      - peek-input-helper
+      - peek-input-helper.exe
+
+win:
+  # electron-builder converts the 512px PNG to a multi-size ICO.
+  icon: build/icon.png
+  target:
+    - target: nsis
+      arch:
+        - x64
+  artifactName: Peek-Desktop-Setup.${ext}
+
+nsis:
+  oneClick: true
+  perMachine: false
+  allowElevation: false
+  allowToChangeInstallationDirectory: false
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: Peek Desktop
+  uninstallDisplayName: Peek Desktop
+  deleteAppDataOnUninstall: false
+
+linux:
+  icon: build/icon.png
+  category: Network
+  executableName: peek-desktop
+  target:
+    - target: zip
+      arch:
+        - x64
+  artifactName: Peek-Desktop-${version}-${arch}.${ext}
+
+publish:
+  provider: github
+  owner: gaster4432
+  repo: gaster4432.github.io
+  releaseType: draft

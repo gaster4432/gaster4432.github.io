@@ -1,0 +1,11 @@
+{
+  "version": "0.1.0",
+  "tag": "peek-desktop-v0.1.0",
+  "published": false,
+  "windows": {
+    "x64": null
+  },
+  "linux": {
+    "x64": null
+  }
+}

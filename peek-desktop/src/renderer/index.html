@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' blob:; connect-src *;">
+<title>Peek Desktop</title>
+<link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+
+<div id="controlBanner" class="control-banner" hidden>
+  <span class="live-dot" aria-hidden="true"></span>
+  <strong>Someone is controlling your computer</strong>
+  <button id="stopControlBtn" class="btn btn-sm btn-danger">Stop control</button>
+</div>
+
+<header class="topbar">
+  <div class="brand"><span class="brand-mark" aria-hidden="true">◉</span> Peek Desktop</div>
+  <div class="top-right">
+    <span id="helperPill" class="pill">input helper: checking…</span>
+    <span id="appVersion" class="muted"></span>
+  </div>
+</header>
+
+<main>
+  <!-- ── home ─────────────────────────────────────────────── -->
+  <section id="homeView" class="view">
+    <div class="hero">
+      <h1>Share a screen.<br>Ask before you touch.</h1>
+      <p>One code connects two computers directly. The person sharing decides whether the other one may control the mouse and keyboard.</p>
+    </div>
+
+    <div class="cards">
+      <article class="card">
+        <h2>Share this screen</h2>
+        <p>Pick a screen or window, send the code, and let the other person watch.</p>
+        <label class="check"><input id="shareAudio" type="checkbox"> Share desktop audio</label>
+        <button id="hostBtn" class="btn btn-primary">Choose what to share</button>
+        <p class="hint">Remote control is always off until you approve it in a dialog.</p>
+      </article>
+
+      <article class="card">
+        <h2>Join a share</h2>
+        <p>Have a code? Enter it to watch, and ask for control if you need it.</p>
+        <div class="row">
+          <input id="codeInput" class="input code-input" placeholder="ABC123" maxlength="10"
+                 autocomplete="off" autocapitalize="characters" spellcheck="false">
+          <button id="joinBtn" class="btn">Join</button>
+        </div>
+        <p id="joinHint" class="hint">Codes are 4–10 letters or digits.</p>
+      </article>
+    </div>
+  </section>
+
+  <!-- ── host ─────────────────────────────────────────────── -->
+  <section id="hostView" class="view" hidden>
+    <div class="session-head">
+      <span id="hostStatus" class="pill">starting…</span>
+      <button id="stopShareBtn" class="btn btn-danger">Stop sharing</button>
+    </div>
+
+    <div id="codePanel" class="code-panel" hidden>
+      <span class="muted">Send this code to the other person</span>
+      <div class="code-row">
+        <code id="roomCode">------</code>
+        <button id="copyCodeBtn" class="btn btn-sm">Copy</button>
+      </div>
+    </div>
+
+    <div class="video-wrap">
+      <video id="localVideo" autoplay muted playsinline></video>
+      <div class="vid-cap">what your guest sees</div>
+    </div>
+    <p id="hostHint" class="hint"></p>
+  </section>
+
+  <!-- ── guest ────────────────────────────────────────────── -->
+  <section id="guestView" class="view" hidden>
+    <div class="session-head">
+      <span id="guestStatus" class="pill">connecting…</span>
+      <div class="row">
+        <button id="requestControlBtn" class="btn" disabled>Request control</button>
+        <button id="leaveBtn" class="btn btn-danger">Leave</button>
+      </div>
+    </div>
+
+    <div id="remoteSurface" class="video-wrap guest-surface" tabindex="0" aria-label="Remote screen">
+      <video id="remoteVideo" autoplay playsinline></video>
+      <div id="guestCaption" class="vid-cap">waiting for the host’s screen…</div>
+      <div id="controlOverlay" class="control-overlay" hidden>
+        <span>You are controlling the host. Click the screen to capture input.</span>
+        <button id="stopGuestControlBtn" class="btn btn-sm btn-danger">Release</button>
+      </div>
+    </div>
+  </section>
+</main>
+
+<!-- ── source picker ──────────────────────────────────────── -->
+<div id="sourceModal" class="modal" hidden>
+  <div class="modal-box">
+    <div class="modal-head">
+      <h2>What do you want to share?</h2>
+      <button id="closeSourcesBtn" class="btn btn-sm">Cancel</button>
+    </div>
+    <p class="hint">Remote control only works when sharing a full screen, not a single window.</p>
+    <div id="sourceGrid" class="source-grid"></div>
+  </div>
+</div>
+
+<div id="toast" class="toast" hidden></div>
+
+<script src="../shared/config.js"></script>
+<script src="../shared/protocol.js"></script>
+<script src="./signaling.js"></script>
+<script src="./webrtc.js"></script>
+<script src="./viewer-input.js"></script>
+<script src="./app.js"></script>
+</body>
+</html>

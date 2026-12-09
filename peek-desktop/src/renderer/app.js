@@ -1,0 +1,362 @@
+'use strict';
+window.PeekDesktop = window.PeekDesktop || {};
+(function (NS) {
+  const { PeekConnection, ViewerInput } = NS;
+  const $ = (id) => document.getElementById(id);
+
+  const state = {
+    mode: null,          // 'host' | 'guest' | null
+    conn: null,
+    stream: null,
+    viewer: null,
+    settings: null,
+    info: null,
+    toastTimer: 0,
+  };
+
+  function toast(message, bad = false) {
+    const el = $('toast');
+    el.textContent = message;
+    el.classList.toggle('bad', bad);
+    el.hidden = false;
+    clearTimeout(state.toastTimer);
+    state.toastTimer = setTimeout(() => { el.hidden = true; }, bad ? 6500 : 3500);
+  }
+
+  function show(view) {
+    for (const id of ['homeView', 'hostView', 'guestView']) $(id).hidden = id !== view;
+  }
+
+  function statusText(s) {
+    if (!s) return 'connecting…';
+    switch (s.stage) {
+      case 'waiting': return 'waiting for the other person…';
+      case 'offering': return 'preparing the connection…';
+      case 'offer-sent': return 'waiting for the other person…';
+      case 'joined': return 'joined — waiting for the host’s screen…';
+      case 'answer-sent': return 'answer sent — connecting…';
+      case 'connecting': return 'connecting the two computers…';
+      case 'guest-left': return 'the other person left';
+      case 'reconnecting': return 'network hiccup — retrying…';
+      case 'connection':
+        if (s.state === 'connected') return 'connected';
+        if (s.state === 'disconnected') return 'connection interrupted…';
+        if (s.state === 'failed') return 'connection failed';
+        return 'connecting…';
+      default: return s.stage || 'working…';
+    }
+  }
+
+  function onStatus(s) {
+    if (s.stage === 'waiting' && s.code && state.mode === 'host') {
+      $('roomCode').textContent = s.code;
+      $('codePanel').hidden = false;
+    }
+    const connected = s.stage === 'connection' && s.state === 'connected';
+    const pill = state.mode === 'host' ? $('hostStatus') : $('guestStatus');
+    if (pill) {
+      pill.textContent = statusText(s);
+      pill.className = 'pill' + (connected ? ' pill-live' : s.stage === 'reconnecting' ? ' pill-warn' : '');
+    }
+    if (state.mode === 'guest' && connected) {
+      $('requestControlBtn').disabled = !state.conn;
+      $('guestCaption').textContent = 'screen connected';
+    }
+    if (state.mode === 'host' && connected) {
+      $('hostHint').textContent = 'Connected. The other person can ask for control, and you decide.';
+    }
+  }
+
+  function onError(err) {
+    toast(err && err.message ? err.message : String(err), true);
+  }
+
+  function onRemoteStream(stream) {
+    $('remoteVideo').srcObject = stream;
+    $('guestCaption').textContent = 'screen connected';
+  }
+
+  // ── host control ─────────────────────────────────────────
+  async function onControlRequest() {
+    if (!state.conn) return;
+    const out = await window.peekDesktop.requestConsent();
+    if (out && out.granted) state.conn.grantControl();
+    else state.conn.denyControl(out?.reason || 'host-declined');
+  }
+
+  function onInput(event) {
+    window.peekDesktop.controlEvent(event);
+  }
+
+  function onControlState(s) {
+    if (!s) return;
+    if (s.role === 'host') {
+      if (s.granted) {
+        $('controlBanner').hidden = false;
+        $('hostHint').textContent = 'The other person is controlling this computer.';
+      } else {
+        $('controlBanner').hidden = true;
+        // The gate in main must agree with the channel state.
+        window.peekDesktop.revokeConsent();
+      }
+      return;
+    }
+
+    // guest
+    const overlay = $('controlOverlay');
+    const btn = $('requestControlBtn');
+    if (s.granted) {
+      overlay.hidden = false;
+      btn.disabled = true;
+      btn.textContent = 'Control granted';
+      state.viewer?.setEnabled(true);
+    } else {
+      overlay.hidden = true;
+      state.viewer?.setEnabled(false);
+      btn.disabled = false;
+      if (s.pending) {
+        btn.textContent = 'Waiting for host…';
+        btn.disabled = true;
+      } else {
+        btn.textContent = 'Request control';
+        if (s.reason === 'host-declined') toast('The host declined control.');
+        else if (s.reason) toast('Control ended: ' + s.reason);
+      }
+    }
+  }
+
+  // ── host session ────────────────────────────────────────
+  async function openSources() {
+    $('sourceGrid').innerHTML = '<div class="source-empty">Looking for screens and windows…</div>';
+    $('sourceModal').hidden = false;
+    try {
+      const sources = await window.peekDesktop.listSources();
+      renderSources(sources);
+    } catch (err) {
+      $('sourceGrid').innerHTML = '<div class="source-empty">Could not list screens: ' + escapeHtml(err.message) + '</div>';
+    }
+  }
+
+  function renderSources(sources) {
+    const grid = $('sourceGrid');
+    grid.replaceChildren();
+    if (!sources.length) {
+      grid.innerHTML = '<div class="source-empty">No screens or windows found.</div>';
+      return;
+    }
+    for (const s of sources) {
+      const btn = document.createElement('button');
+      btn.className = 'source';
+      btn.type = 'button';
+      if (s.thumbnail) {
+        const img = document.createElement('img');
+        img.src = s.thumbnail;
+        img.alt = '';
+        btn.append(img);
+      }
+      const name = document.createElement('span');
+      name.className = 'source-name';
+      name.textContent = s.name;
+      const tag = document.createElement('span');
+      tag.className = 'source-tag';
+      tag.textContent = s.isScreen ? 'Full screen · control available' : 'Window · view only';
+      btn.append(name, tag);
+      btn.addEventListener('click', () => {
+        $('sourceModal').hidden = true;
+        startHost(s.id).catch((err) => { onError(err); stopHost(); });
+      });
+      grid.append(btn);
+    }
+  }
+
+  function escapeHtml(s) {
+    return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  }
+
+  async function startHost(sourceId) {
+    await window.peekDesktop.chooseSource(sourceId);
+    const wantsAudio = $('shareAudio').checked;
+    await window.peekDesktop.setSettings({ shareAudio: wantsAudio });
+
+    let stream;
+    try {
+      stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: wantsAudio });
+    } catch (err) {
+      if (wantsAudio) {
+        toast('Desktop audio was not available; sharing video only.', true);
+        stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
+      } else {
+        throw err;
+      }
+    }
+
+    state.stream = stream;
+    state.mode = 'host';
+    $('localVideo').srcObject = stream;
+    show('hostView');
+    $('hostStatus').textContent = 'starting…';
+    $('hostHint').textContent = '';
+
+    const conn = new PeekConnection({
+      role: 'host',
+      server: state.settings.signalServer,
+      stream,
+      onStatus,
+      onError,
+      onControlRequest,
+      onControlState,
+      onInput,
+    });
+    state.conn = conn;
+
+    const code = await conn.startHost();
+    $('roomCode').textContent = code;
+    $('codePanel').hidden = false;
+
+    const videoTrack = stream.getVideoTracks()[0];
+    if (videoTrack) videoTrack.addEventListener('ended', () => stopHost(), { once: true });
+  }
+
+  async function stopHost() {
+    const conn = state.conn;
+    const stream = state.stream;
+    state.conn = null;
+    state.stream = null;
+    state.mode = null;
+    await window.peekDesktop.revokeConsent();
+    window.peekDesktop.clearSource();
+    conn?.close().catch(() => {});
+    stream?.getTracks().forEach(t => { try { t.stop(); } catch {} });
+    $('localVideo').srcObject = null;
+    $('codePanel').hidden = true;
+    $('controlBanner').hidden = true;
+    show('homeView');
+  }
+
+  // ── guest session ──────────────────────────────────────
+  async function join() {
+    const code = $('codeInput').value.trim().toUpperCase();
+    if (!/^[A-Z0-9]{4,10}$/.test(code)) {
+      $('joinHint').textContent = 'Enter the code the host showed you (4–10 letters or digits).';
+      return;
+    }
+    $('joinHint').textContent = 'Connecting…';
+    state.mode = 'guest';
+    show('guestView');
+    $('guestStatus').textContent = 'joining…';
+    $('requestControlBtn').disabled = true;
+    $('requestControlBtn').textContent = 'Request control';
+    $('controlOverlay').hidden = true;
+
+    state.viewer = new ViewerInput($('remoteVideo'), $('remoteSurface'), (msg) => state.conn?.sendInput(msg));
+    state.viewer.attach();
+
+    const conn = new PeekConnection({
+      role: 'guest',
+      server: state.settings.signalServer,
+      onRemoteStream,
+      onStatus,
+      onError,
+      onControlState,
+    });
+    state.conn = conn;
+    try {
+      await conn.join(code);
+    } catch (err) {
+      onError(err);
+      leave();
+    }
+  }
+
+  async function leave() {
+    const conn = state.conn;
+    state.conn = null;
+    state.mode = null;
+    state.viewer?.releaseAll();
+    state.viewer?.setEnabled(false);
+    conn?.close().catch(() => {});
+    $('remoteVideo').srcObject = null;
+    $('guestCaption').textContent = 'waiting for the host’s screen…';
+    $('controlOverlay').hidden = true;
+    $('requestControlBtn').disabled = true;
+    show('homeView');
+  }
+
+  // ── wiring ─────────────────────────────────────────────
+  async function init() {
+    state.info = await window.peekDesktop.info();
+    state.settings = await window.peekDesktop.getSettings();
+    $('appVersion').textContent = 'v' + state.info.version;
+    $('shareAudio').checked = !!state.settings.shareAudio;
+    updateHelperPill(state.info.control);
+
+    window.peekDesktop.onHelperState(updateHelperPill);
+
+    window.peekDesktop.onConsentChanged((s) => {
+      if (state.mode !== 'host') return;
+      if (s.granted) {
+        $('controlBanner').hidden = false;
+      } else {
+        $('controlBanner').hidden = true;
+        state.conn?.endControl(s.reason || 'host');
+      }
+    });
+
+    window.peekDesktop.onRevokeToGuest(() => state.conn?.endControl('host'));
+
+    $('hostBtn').addEventListener('click', openSources);
+    $('closeSourcesBtn').addEventListener('click', () => { $('sourceModal').hidden = true; });
+    $('sourceModal').addEventListener('click', (e) => { if (e.target === $('sourceModal')) $('sourceModal').hidden = true; });
+
+    $('joinBtn').addEventListener('click', join);
+    $('codeInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') join(); });
+    $('codeInput').addEventListener('input', () => {
+      $('codeInput').value = $('codeInput').value.toUpperCase().replace(/[^A-Z0-9]/g, '');
+    });
+
+    $('copyCodeBtn').addEventListener('click', async () => {
+      const code = $('roomCode').textContent;
+      try { await navigator.clipboard.writeText(code); toast('Code copied.'); }
+      catch { toast('Could not copy the code.', true); }
+    });
+
+    $('stopShareBtn').addEventListener('click', stopHost);
+    $('leaveBtn').addEventListener('click', leave);
+    $('stopControlBtn').addEventListener('click', () => window.peekDesktop.revokeConsent());
+    $('requestControlBtn').addEventListener('click', () => {
+      if (!state.conn?.requestControl()) toast('The control channel is not ready yet.', true);
+    });
+    $('stopGuestControlBtn').addEventListener('click', () => {
+      state.viewer?.setEnabled(false);
+      $('controlOverlay').hidden = true;
+      $('requestControlBtn').disabled = false;
+      $('requestControlBtn').textContent = 'Request control';
+    });
+
+    $('remoteSurface').addEventListener('click', () => {
+      if (state.viewer?.enabled) $('remoteSurface').focus();
+    });
+  }
+
+  function updateHelperPill(control) {
+    const pill = $('helperPill');
+    if (!control) return;
+    const stateName = control.state;
+    if (stateName === 'ready') {
+      pill.textContent = 'input helper: ready' + (control.backend ? ' (' + control.backend + ')' : '');
+      pill.className = 'pill pill-live';
+    } else if (stateName === 'missing') {
+      pill.textContent = 'input helper: not built';
+      pill.className = 'pill pill-warn';
+    } else if (stateName === 'error') {
+      pill.textContent = 'input helper: error';
+      pill.className = 'pill pill-bad';
+    } else {
+      pill.textContent = 'input helper: ' + stateName;
+      pill.className = 'pill';
+    }
+    if (control.detail) pill.title = control.detail;
+  }
+
+  init().catch(err => toast(err.message, true));
+})(window.PeekDesktop);

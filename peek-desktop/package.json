@@ -1,0 +1,24 @@
+{
+  "name": "peek-desktop",
+  "productName": "Peek Desktop",
+  "version": "0.1.0",
+  "description": "Screen sharing with a code, plus remote control that the host must approve.",
+  "main": "src/main/main.js",
+  "author": "Gaster 4432",
+  "license": "MIT",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "test:integration": "electron scripts/integration-main.js",
+    "postinstall": "node scripts/fix-electron.js",
+    "helper:build": "cargo build --release --manifest-path native/input-helper/Cargo.toml",
+    "dist": "node scripts/fix-electron.js && electron-builder",
+    "dist:win": "node scripts/fix-electron.js && electron-builder --win",
+    "dist:linux": "node scripts/fix-electron.js && electron-builder --linux",
+    "manifest": "node scripts/make-latest-json.mjs"
+  },
+  "devDependencies": {
+    "electron": "^45.6.2",
+    "electron-builder": "^26.18.0"
+  }
+}

@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Peek Desktop integration test</title>
+</head>
+<body>
+<canvas id="source" width="640" height="360"></canvas>
+<script src="../src/shared/config.js"></script>
+<script src="../src/shared/protocol.js"></script>
+<script src="../src/renderer/signaling.js"></script>
+<script src="../src/renderer/webrtc.js"></script>
+<script>
+'use strict';
+// Two real RTCPeerConnections in one Chromium renderer, talking through the
+// real peek-node mailbox. The "screen" is a canvas capture stream, so no OS
+// screen-capture permission is involved; everything else is the production
+// code path (offer/answer, data channels, consent messages, input round-trip).
+(async () => {
+  const server = 'http://127.0.0.1:25790';
+  const canvas = document.getElementById('source');
+  const ctx = canvas.getContext('2d');
+  let hue = 0;
+  setInterval(() => {
+    hue = (hue + 7) % 360;
+    ctx.fillStyle = `hsl(${hue}, 80%, 50%)`;
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+  }, 80);
+  const stream = canvas.captureStream(12);
+
+  const fail = (message) => { window.__error = message; };
+  let code = null;
+  let remote = '';
+
+  const host = new window.PeekDesktop.PeekConnection({
+    role: 'host',
+    server,
+    stream,
+    onStatus: (s) => { if (s.code) code = s.code; },
+    onError: (e) => fail('host: ' + e.message),
+    onControlRequest: () => { host.grantControl(); },
+    onInput: (ev) => {
+      if (ev.t !== 'mouse') return;
+      if (!remote) return fail('control arrived but no remote media track');
+      window.__result = `PASS control roundtrip at ${ev.x},${ev.y}; remote=${remote}`;
+    },
+  });
+
+  await host.startHost();
+  if (!code) throw new Error('host did not get a room code');
+
+  const guest = new window.PeekDesktop.PeekConnection({
+    role: 'guest',
+    server,
+    onRemoteStream: (st) => { remote = st.getTracks().map(t => t.kind).join(','); },
+    onControlState: (s) => {
+      if (s.granted) guest.sendInput({ t: 'mouse', x: 0.5, y: 0.5 });
+    },
+    onError: (e) => fail('guest: ' + e.message),
+  });
+  await guest.join(code);
+
+  const timer = setInterval(() => {
+    if (guest.control && guest.control.readyState === 'open') {
+      clearInterval(timer);
+      guest.requestControl();
+    }
+  }, 200);
+
+  setTimeout(() => fail('timeout after 30s'), 30000);
+})().catch((e) => { window.__error = e.message || String(e); });
+</script>
+</body>
+</html>

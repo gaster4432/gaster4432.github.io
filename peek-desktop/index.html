@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Peek Desktop — share your screen with a code, and let someone control it only when you say yes. Windows and Linux.">
+<meta name="theme-color" content="#0a0a0b">
+<meta name="color-scheme" content="dark">
+<title>Peek Desktop · Download</title>
+<meta property="og:title" content="Peek Desktop · Download">
+<meta property="og:description" content="Share your screen with a code, and allow remote control only with your consent. Windows and Linux.">
+<meta property="og:url" content="https://gaster4432.github.io/peek-desktop/">
+<meta property="og:type" content="website">
+<meta property="og:image" content="https://gaster4432.github.io/images/og-banner.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" type="image/x-icon" href="/favicon-v2.ico">
+<link rel="canonical" href="https://gaster4432.github.io/peek-desktop/">
+<link rel="stylesheet" href="/styles.css">
+<style>
+  .install-box { background: #0d0f14; border: 1px solid #262a36; border-radius: 12px; padding: 14px 16px; overflow-x: auto; }
+  .install-box code { font: 13px/1.6 ui-monospace, SFMono-Regular, Consolas, monospace; color: #d7dcf0; white-space: pre; }
+  .install-title { font-size: 14px; font-weight: 600; margin: 18px 0 8px; color: #e8e8ed; }
+  .install-note { color: #8b90a8; font-size: 13px; margin: 8px 0 0; }
+</style>
+</head>
+<body class="nx-body">
+<div class="welcome-bg"></div>
+
+<header class="nx-nav">
+  <a href="/" class="logo">gaster4432</a>
+  <span class="nx-nav-badge">Peek Desktop</span>
+</header>
+
+<main class="nx-main">
+  <section class="nx-hero">
+    <span class="welcome-badge">&middot; Windows + Linux &middot; Electron &middot; <span id="releaseVersion">free</span></span>
+    <h1>Peek Desktop</h1>
+    <p class="nx-hero-sub">Share your screen with one code. The other person can watch, and can control your mouse and keyboard only after you approve it.</p>
+    <div class="nx-hero-actions">
+      <a class="nx-btn-download" id="downloadBtn" href="https://github.com/gaster4432/gaster4432.github.io/releases">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+        Download for Windows
+      </a>
+      <a class="btn btn-ghost nx-btn-discord-ghost" href="https://github.com/gaster4432/gaster4432.github.io/tree/main/peek-desktop" target="_blank" rel="noopener noreferrer">View Source on GitHub</a>
+      <a class="btn btn-ghost nx-btn-discord-ghost" href="https://discord.gg/2vXTa5pnJb" target="_blank" rel="noopener noreferrer">Join the Discord</a>
+    </div>
+    <p class="nx-hero-meta">Windows installer &middot; Linux zip &middot; direct P2P &middot; no accounts</p>
+  </section>
+
+  <section class="nx-section" aria-labelledby="install-title">
+    <h2 id="install-title" class="nx-section-title">Install</h2>
+
+    <h3 class="install-title">Windows</h3>
+    <p class="install-note" style="margin-top:0">Download and run the EXE, or paste this into PowerShell:</p>
+    <div class="install-box"><code>irm https://gaster4432.github.io/peek-desktop/install.ps1 | iex</code></div>
+
+    <h3 class="install-title">Linux (Arch, Steam Deck, most distros)</h3>
+    <div class="install-box"><code>curl -fsSL https://gaster4432.github.io/peek-desktop/install.sh | sh</code></div>
+    <p class="install-note">Installs to your home directory. No sudo, and nothing touches the SteamOS read-only filesystem.</p>
+
+    <h3 class="install-title">Uninstall</h3>
+    <div class="install-box"><code># Linux
+curl -fsSL https://gaster4432.github.io/peek-desktop/install.sh | sh -s -- --uninstall</code></div>
+  </section>
+
+  <section class="nx-section" aria-labelledby="features-title">
+    <h2 id="features-title" class="nx-section-title">How it works</h2>
+    <div class="nx-grid">
+      <div class="project-card project-card-empty nx-feature">
+        <div class="project-icon" aria-hidden="true">
+          <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
+        </div>
+        <div class="project-info">
+          <h3>Share with a code</h3>
+          <p>Pick a screen or window. The host gets a short code; the other person types it in.</p>
+        </div>
+      </div>
+
+      <div class="project-card project-card-empty nx-feature">
+        <div class="project-icon" aria-hidden="true">
+          <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M9 11l2 2 4-4"/></svg>
+        </div>
+        <div class="project-info">
+          <h3>Control only with consent</h3>
+          <p>The guest can ask. A dialog on the host decides. The host can stop control from the banner, the tray, or Ctrl+Alt+Shift+Q.</p>
+        </div>
+      </div>
+
+      <div class="project-card project-card-empty nx-feature">
+        <div class="project-icon" aria-hidden="true">
+          <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3a15 15 0 0 1 0 18a15 15 0 0 1 0-18z"/></svg>
+        </div>
+        <div class="project-info">
+          <h3>Direct P2P media</h3>
+          <p>The signaling server only swaps connection details. Screen and control data flow directly between the two computers over WebRTC.</p>
+        </div>
+      </div>
+
+      <div class="project-card project-card-empty nx-feature">
+        <div class="project-icon" aria-hidden="true">
+          <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M8 8h8v8H8z"/></svg>
+        </div>
+        <div class="project-info">
+          <h3>Wayland aware</h3>
+          <p>Screen capture uses the desktop portal and PipeWire. Control uses the RemoteDesktop portal (libei) where the desktop supports it, and says so honestly when it doesn't.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="nx-section" aria-labelledby="source-title">
+    <div class="nx-community nx-source">
+      <div class="nx-community-text">
+        <span class="project-tag">Open Source</span>
+        <h2 id="source-title">Source code</h2>
+        <p>The app lives in <code>peek-desktop/</code> in the same repository as this site.</p>
+      </div>
+      <a class="nx-btn-github" href="https://github.com/gaster4432/gaster4432.github.io/tree/main/peek-desktop" target="_blank" rel="noopener noreferrer">View Source on GitHub</a>
+    </div>
+  </section>
+
+  <footer class="welcome-footer">
+    <p>gaster4432 &middot; 2026</p>
+  </footer>
+</main>
+
+<script>
+(function () {
+  fetch('./latest.json', { cache: 'no-store' }).then(function (r) {
+    if (!r.ok) throw new Error('no manifest');
+    return r.json();
+  }).then(function (m) {
+    if (!m || !m.version) return;
+    document.getElementById('releaseVersion').textContent = 'v' + m.version;
+    var url = m.windows && m.windows.x64 && m.windows.x64.url;
+    if (url) document.getElementById('downloadBtn').href = url;
+  }).catch(function () {});
+})();
+</script>
+</body>
+</html>

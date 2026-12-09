@@ -1,0 +1,267 @@
+'use strict';
+const path = require('node:path');
+const {
+  app, BrowserWindow, ipcMain, dialog, globalShortcut, Menu, Tray, nativeImage,
+} = require('electron');
+
+const { loadSettings, saveSettings } = require('./settings');
+const { ConsentGate } = require('./consent');
+const { InputBridge } = require('./input-bridge');
+const capture = require('./capture');
+
+const KILL_HOTKEY = 'CommandOrControl+Alt+Shift+Q';
+
+let mainWindow = null;
+let tray = null;
+let quitting = false;
+const consent = new ConsentGate();
+const input = new InputBridge();
+
+// Wayland needs the hint; harmless elsewhere. PipeWire capture is the
+// default on Wayland in current Electron, the feature flag keeps older
+// builds working.
+app.commandLine.appendSwitch('ozone-platform-hint', 'auto');
+if (process.platform === 'linux') {
+  const existing = app.commandLine.getSwitchValue('enable-features');
+  const features = new Set([...existing.split(',').filter(Boolean),
+    'WebRTCPipeWireCapturer', 'WaylandWindowDecorations']);
+  app.commandLine.appendSwitch('enable-features', [...features].join(','));
+}
+
+function sendToRenderer(channel, payload) {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send(channel, payload);
+  }
+}
+
+function isWayland() {
+  return process.platform === 'linux' &&
+    String(process.env.XDG_SESSION_TYPE || '').toLowerCase() === 'wayland';
+}
+
+function updateTray() {
+  if (!tray) return;
+  const granted = consent.granted;
+  tray.setToolTip(granted ? 'Peek Desktop — remote control ACTIVE' : 'Peek Desktop');
+  tray.setContextMenu(Menu.buildFromTemplate([
+    { label: 'Open Peek Desktop', click: () => mainWindow?.show() },
+    {
+      label: granted ? 'Stop remote control' : 'Remote control is off',
+      enabled: granted,
+      click: () => revokeControl('tray'),
+    },
+    { type: 'separator' },
+    { label: 'Quit', click: () => { quitting = true; app.quit(); } },
+  ]));
+}
+
+function revokeControl(reason = 'host') {
+  if (!consent.granted) return;
+  consent.revoke(reason);
+  input.disarm();
+  sendToRenderer('consent:changed', { granted: false, reason });
+  sendToRenderer('control:revoke-to-guest', { reason });
+  updateTray();
+}
+
+function grantControl(mode = 'session') {
+  if (input.state !== 'ready') {
+    return { granted: false, reason: 'input helper is not ready' };
+  }
+  const state = consent.grant(mode);
+  if (!input.arm(consent.token)) {
+    consent.revoke('helper-unavailable');
+    return { granted: false, reason: 'could not arm the input helper' };
+  }
+  sendToRenderer('consent:changed', state);
+  updateTray();
+  return state;
+}
+
+// Map the guest's normalised pointer position into the shared display's
+// pixel space. Mixed-DPI multi-monitor setups are best effort in v1; the
+// chosen display's own scale factor is what we use.
+function mapPointer(nx, ny) {
+  const info = capture.selectedInfo();
+  const display = info?.display;
+  if (!display) return null;
+  const b = display.bounds;
+  const sf = display.scaleFactor || 1;
+  return {
+    x: Math.round((b.x + nx * b.width) * sf),
+    y: Math.round((b.y + ny * b.height) * sf),
+  };
+}
+
+function sanitizeForHelper(ev) {
+  if (!ev || typeof ev !== 'object') return null;
+  switch (ev.t) {
+    case 'mouse': {
+      const p = mapPointer(Number(ev.x), Number(ev.y));
+      return p ? { t: 'mouse', x: p.x, y: p.y } : null;
+    }
+    case 'button':
+      if (![0, 1, 2].includes(ev.b) || typeof ev.down !== 'boolean') return null;
+      return { t: 'button', b: ev.b, down: ev.down };
+    case 'wheel':
+      if (!Number.isFinite(ev.dy)) return null;
+      return { t: 'wheel', dy: Math.max(-2400, Math.min(2400, ev.dy)) };
+    case 'key':
+      if (typeof ev.code !== 'string' || typeof ev.down !== 'boolean') return null;
+      return { t: 'key', code: ev.code.slice(0, 32), key: String(ev.key || '').slice(0, 8), down: ev.down };
+    default:
+      return null;
+  }
+}
+
+function installIpc() {
+  ipcMain.handle('app:info', () => ({
+    version: app.getVersion(),
+    platform: process.platform,
+    wayland: isWayland(),
+    signalServer: loadSettings().signalServer,
+    control: { state: input.state, backend: input.backend },
+  }));
+
+  ipcMain.handle('capture:list-sources', () => capture.listSources());
+  ipcMain.handle('capture:choose-source', (_e, id) => capture.chooseSource(String(id)));
+  ipcMain.handle('capture:clear-source', () => { capture.clearSource(); return true; });
+  ipcMain.handle('capture:selected', () => capture.selectedInfo());
+
+  ipcMain.handle('consent:request', async () => {
+    if (consent.granted) return { granted: true, mode: consent.state().mode };
+    if (input.state === 'missing') {
+      return { granted: false, reason: 'input helper is not installed in this build' };
+    }
+    if (!capture.selectedInfo()?.controllable) {
+      return { granted: false, reason: 'only full-screen shares can be controlled' };
+    }
+    if (input.state !== 'ready') input.start();
+    const { response } = await dialog.showMessageBox(mainWindow, {
+      type: 'warning',
+      buttons: ['Deny', 'Allow control'],
+      defaultId: 0,
+      cancelId: 0,
+      noLink: true,
+      title: 'Remote control request',
+      message: 'The person viewing your screen wants to control your mouse and keyboard.',
+      detail: 'Only allow someone you trust. You can stop control at any time with the red banner, the tray menu, or Ctrl+Alt+Shift+Q.',
+    });
+    if (response !== 1) return { granted: false, reason: 'host-declined' };
+    return grantControl('session');
+  });
+
+  ipcMain.on('consent:revoke', () => revokeControl('host'));
+  ipcMain.handle('consent:state', () => consent.state());
+
+  ipcMain.on('control:event', (_e, ev) => {
+    if (!consent.granted) return;
+    const safe = sanitizeForHelper(ev);
+    if (!safe) return;
+    input.inject(consent.token, safe);
+  });
+
+  ipcMain.handle('settings:get', () => loadSettings());
+  ipcMain.handle('settings:set', (_e, patch) => saveSettings(patch));
+}
+
+function createWindow() {
+  mainWindow = new BrowserWindow({
+    width: 1120,
+    height: 780,
+    minWidth: 900,
+    minHeight: 620,
+    backgroundColor: '#0b0d12',
+    title: 'Peek Desktop',
+    webPreferences: {
+      preload: path.join(__dirname, '..', 'preload', 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  });
+  mainWindow.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
+
+  if (!app.isPackaged || process.env.PEEK_SMOKE === '1') {
+    mainWindow.webContents.on('console-message', (...args) => {
+      console.error('[renderer]', ...args.slice(1));
+    });
+  }
+
+  // Headless-ish smoke test for CI/local checking: launch, verify the
+  // preload and renderer modules loaded, then quit.
+  if (process.env.PEEK_SMOKE === '1') {
+    mainWindow.webContents.once('did-finish-load', async () => {
+      const ok = await mainWindow.webContents.executeJavaScript(
+        '!!window.peekDesktop && !!window.PeekDesktop && !!window.PeekDesktop.PeekConnection',
+      ).catch(() => false);
+      console.log(ok ? 'PEEK_SMOKE_OK' : 'PEEK_SMOKE_FAIL');
+      setTimeout(() => app.quit(), 300);
+    });
+  }
+
+  mainWindow.on('close', (e) => {
+    if (!quitting && tray) {
+      e.preventDefault();
+      mainWindow.hide();
+    }
+  });
+  mainWindow.on('closed', () => { mainWindow = null; });
+}
+
+function createTray() {
+  const iconFile = process.platform === 'win32' ? 'icon.ico' : 'icon.png';
+  const iconPath = path.join(__dirname, '..', '..', 'build', iconFile);
+  let image = nativeImage.createFromPath(iconPath);
+  if (image.isEmpty()) image = nativeImage.createEmpty();
+  tray = new Tray(image);
+  updateTray();
+}
+
+const gotLock = app.requestSingleInstanceLock();
+if (!gotLock) {
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    if (mainWindow) { mainWindow.show(); mainWindow.focus(); }
+  });
+
+  app.whenReady().then(() => {
+    Menu.setApplicationMenu(null);
+    capture.installDisplayMediaHandler();
+    installIpc();
+    createWindow();
+    createTray();
+
+    consent.on('changed', (state) => {
+      sendToRenderer('consent:changed', state);
+      updateTray();
+    });
+    input.onState = (state) => sendToRenderer('control:helper-state', state);
+    input.onMessage = (msg) => {
+      if (msg.t === 'error') revokeControl('inject-error');
+    };
+    input.start();
+
+    // On Wayland global shortcuts often need the desktop portal; if this
+    // fails the tray menu and the in-app button are still there.
+    const kill = globalShortcut.register(KILL_HOTKEY, () => revokeControl('hotkey'));
+    if (!kill) console.warn(`[main] could not register ${KILL_HOTKEY}; use the tray/in-app stop button`);
+
+    app.on('activate', () => {
+      if (BrowserWindow.getAllWindows().length === 0) createWindow();
+      else mainWindow?.show();
+    });
+  });
+
+  app.on('window-all-closed', () => {
+    if (process.platform !== 'darwin' && !tray) app.quit();
+  });
+
+  app.on('before-quit', () => {
+    quitting = true;
+    revokeControl('quit');
+    input.quit();
+    globalShortcut.unregisterAll();
+  });
+}

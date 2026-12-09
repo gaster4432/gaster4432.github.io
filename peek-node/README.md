@@ -139,4 +139,4 @@ free:**
 - The room code is the only "auth" — it's 6 characters from a 32-letter
   alphabet (~1e9), unguessable enough for helping a friend, not for hostile
   environments.
-- The old Cloudflare worker (`peek-worker/`) is retired; this replaces it.
+- The old Cloudflare worker has been removed; this server replaces it.
