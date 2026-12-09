@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Infinite Mice in 3D: a glass habitat full of autonomous mice with stats, personalities and customization. Hold the button to grow a mouse, drag them around, watch them eat, nap in the house and run the wheel. Expand the cage forever.">
+<meta name="theme-color" content="#0a0a0b">
+<meta name="color-scheme" content="dark">
+<title>Infinite Mice · 3D habitat</title>
+<meta property="og:title" content="Infinite Mice · 3D habitat">
+<meta property="og:description" content="A 3D mouse habitat with stats, personalities, customization, draggable mice, an expandable cage and a hold-to-grow button with no upper limit.">
+<meta property="og:url" content="https://gaster4432.github.io/mice/">
+<meta property="og:type" content="website">
+<meta property="og:image" content="https://gaster4432.github.io/images/og-banner.png">
+<meta property="og:image:width" content="1280">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="gaster4432 — projects & things">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Infinite Mice · 3D habitat">
+<meta name="twitter:description" content="A 3D mouse habitat with stats, personalities, customization, draggable mice, an expandable cage and a hold-to-grow button with no upper limit.">
+<meta name="twitter:image" content="https://gaster4432.github.io/images/og-banner.png">
+<link rel="icon" type="image/x-icon" href="/favicon-v2.ico">
+<link rel="canonical" href="https://gaster4432.github.io/mice/">
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"WebApplication","name":"Infinite Mice","url":"https://gaster4432.github.io/mice/","applicationCategory":"GameApplication","operatingSystem":"Web browser","description":"A 3D mouse habitat with stats, personalities, customization, draggable mice, an expandable cage and infinite hold-to-grow mice.","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"}}</script>
+<link rel="stylesheet" href="/styles.css">
+<link rel="stylesheet" href="mice.css">
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.161.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.161.0/examples/jsm/",
+    "onnxruntime-web": "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/ort.min.mjs"
+  }
+}
+</script>
+</head>
+<body>
+
+<canvas id="arena" role="img" aria-label="A 3D glass mouse habitat with mice walking, eating, sleeping in the house and running on the wheel"></canvas>
+
+<header class="topbar">
+  <div class="topbar-title">
+    <h1>Infinite Mice</h1>
+    <p class="subtitle"><strong>Hold</strong> the button = bigger mouse · <strong>tap</strong> = tiny mouse · click a mouse to inspect it · drag mice around</p>
+  </div>
+  <div class="stats">
+    <span class="pill" id="countPill" title="Mice currently in the cage">0 in the cage</span>
+    <span class="pill" id="biggestPill" title="Biggest mouse currently in the cage">biggest: —</span>
+    <a class="pill back-link" href="/">← home</a>
+  </div>
+</header>
+
+<div id="thoughtLayer" aria-hidden="true"></div>
+
+<div id="emptyHint" aria-hidden="true">
+  <span class="empty-emoji">🐭</span>
+  the cage is empty<br>
+  hold the big button to grow your first mouse,<br>
+  or tap the bedding for a tiny one
+</div>
+
+<div id="toast" role="status" aria-live="polite"></div>
+
+<div id="holdWrap">
+  <div id="holdReadout" aria-hidden="true"></div>
+  <button id="holdBtn" type="button" aria-label="Hold to grow a mouse. Barely tap for a tiny mouse, hold longer for a bigger mouse, with no upper limit. You can also hold the space bar.">
+    <span class="charge-fill" id="chargeFill"></span>
+    <span class="btn-label">HOLD TO GROW A MOUSE</span>
+  </button>
+  <div id="holdHint">tap = tiny · hold = ∞ · space bar works too · tap the cage = tiny mouse bonus</div>
+</div>
+
+<div id="controls">
+  <button id="homeBtn" title="Back to home" aria-label="Back to home">⌂</button>
+  <button id="freezeBtn" aria-pressed="false" title="Freeze / unfreeze all mice">❄️ Freeze</button>
+  <button id="soundBtn" aria-pressed="true" title="Toggle sound" aria-label="Toggle sound">🔊</button>
+  <button id="clearBtn" title="Remove every mouse from the cage">🗑️ Clear mice</button>
+  <button id="menuBtn" title="Habitat menu: saves, expansion, settings" aria-haspopup="dialog" aria-expanded="false">⚙️ Menu</button>
+</div>
+
+<aside id="inspector" aria-label="Selected mouse" hidden>
+  <div class="insp-head">
+    <div>
+      <div class="insp-kicker" id="inspKicker">selected mouse</div>
+      <input id="inspName" class="insp-name" type="text" maxlength="28" aria-label="Mouse name">
+    </div>
+    <button id="inspClose" class="icon-btn" aria-label="Close inspector">×</button>
+  </div>
+  <div class="insp-size" id="inspSize">26 px wide</div>
+
+  <div class="insp-section">
+    <div class="insp-label">stats</div>
+    <div class="stat-row"><span>Hunger</span><div class="bar"><i id="barHunger"></i></div><b id="valHunger">–</b></div>
+    <div class="stat-row"><span>Thirst</span><div class="bar"><i id="barThirst"></i></div><b id="valThirst">–</b></div>
+    <div class="stat-row"><span>Energy</span><div class="bar"><i id="barEnergy"></i></div><b id="valEnergy">–</b></div>
+    <div class="stat-row"><span>Happy</span><div class="bar"><i id="barHappy"></i></div><b id="valHappy">–</b></div>
+  </div>
+
+  <div class="insp-section">
+    <div class="insp-label">fur color</div>
+    <div class="swatches" id="swatches"></div>
+  </div>
+
+  <div class="insp-section">
+    <div class="insp-label">personality</div>
+    <label class="slider-row">Curiosity <input type="range" id="perCuriosity" min="0" max="1" step="0.05"></label>
+    <label class="slider-row">Energy <input type="range" id="perEnergy" min="0" max="1" step="0.05"></label>
+    <label class="slider-row">Appetite <input type="range" id="perAppetite" min="0" max="1" step="0.05"></label>
+    <label class="slider-row">Boldness <input type="range" id="perBoldness" min="0" max="1" step="0.05"></label>
+    <label class="slider-row">Chaos <input type="range" id="perChaos" min="0" max="1" step="0.05"></label>
+  </div>
+
+  <div class="insp-section">
+    <div class="insp-label">what it's doing</div>
+    <div id="inspState" class="insp-state">–</div>
+    <div id="inspThought" class="insp-thought"></div>
+  </div>
+
+  <div class="insp-section">
+    <div class="insp-label">gait brain</div>
+    <div id="brainStatus" class="insp-state small">–</div>
+  </div>
+
+  <div class="insp-actions">
+    <button id="actPet" class="mini-btn">Pet</button>
+    <button id="actFeed" class="mini-btn">Feed</button>
+    <button id="actCall" class="mini-btn">Call over</button>
+    <button id="actDuplicate" class="mini-btn">Duplicate</button>
+    <button id="actRemove" class="mini-btn danger">Remove</button>
+  </div>
+</aside>
+
+<div id="menuOverlay" hidden>
+  <div class="menu" role="dialog" aria-modal="true" aria-labelledby="menuTitle">
+    <div class="menu-head">
+      <h2 id="menuTitle">Habitat menu</h2>
+      <button id="menuClose" class="icon-btn" aria-label="Close menu">×</button>
+    </div>
+    <div class="tabs" role="tablist">
+      <button class="tab active" role="tab" aria-selected="true" data-tab="saves">Saves</button>
+      <button class="tab" role="tab" aria-selected="false" data-tab="habitat">Habitat</button>
+      <button class="tab" role="tab" aria-selected="false" data-tab="settings">Settings</button>
+      <button class="tab" role="tab" aria-selected="false" data-tab="credits">Credits</button>
+    </div>
+
+    <section class="tab-panel active" id="panel-saves">
+      <p class="menu-note">Nothing loads automatically. Save your habitat under a name, then pick it from the list whenever you want it back.</p>
+      <div class="save-bar">
+        <input type="text" id="saveName" maxlength="40" placeholder="name your save…" aria-label="Save name">
+        <button id="saveBtn" class="primary-btn">Save</button>
+      </div>
+      <div id="saveList" class="save-list"></div>
+      <div class="save-io">
+        <button id="exportBtn" class="mini-btn">Export current habitat</button>
+        <label class="mini-btn file-label">Import save file<input type="file" id="importFile" accept=".json,application/json"></label>
+      </div>
+    </section>
+
+    <section class="tab-panel" id="panel-habitat">
+      <div class="habitat-row">
+        <div>
+          <div class="menu-label">cage size</div>
+          <div id="cageSizeLabel" class="menu-value">8 × 5</div>
+        </div>
+        <div class="habitat-btns">
+          <button id="expandW" class="mini-btn">+ wider</button>
+          <button id="expandD" class="mini-btn">+ deeper</button>
+          <button id="shrinkBtn" class="mini-btn">shrink</button>
+        </div>
+      </div>
+      <p class="menu-note">Expansion is free. A bigger cage fits more mice, moves the toys apart and stretches the glass walls. It's saved with your save file.</p>
+      <div class="menu-label">danger zone</div>
+      <button id="resetHabitat" class="mini-btn danger">Reset this habitat</button>
+    </section>
+
+    <section class="tab-panel" id="panel-settings">
+      <label class="check-row"><input type="checkbox" id="setBrain" checked> AI gait brain <span class="menu-note inline">(runs the Unitree Go1 ONNX policy per mouse)</span></label>
+      <label class="check-row"><input type="checkbox" id="setThoughts" checked> Show thought bubbles</label>
+      <label class="check-row"><input type="checkbox" id="setShadows" checked> Soft shadows</label>
+      <p class="menu-note" id="brainLoadStatus">AI model: loading…</p>
+    </section>
+
+    <section class="tab-panel" id="panel-credits">
+      <ul class="credits-list">
+        <li><a href="https://threejs.org/" target="_blank" rel="noopener">Three.js</a> for the 3D scene (CDN).</li>
+        <li>“House Mouse” by <a href="https://vinish.dev/free-3d-models/" target="_blank" rel="noopener">vinish.dev</a>, CC BY 4.0. Used for the selected-mouse spotlight model.</li>
+        <li>Quadruped locomotion policy by <a href="https://huggingface.co/Kyu3224/quadruped-locomotion-policy" target="_blank" rel="noopener">Kyu3224</a> on Hugging Face (ONNX, 165 KB). Runs as each mouse's experimental gait brain.</li>
+        <li>Cage, toys, bedding and the instanced mouse meshes are generated in code.</li>
+      </ul>
+    </section>
+  </div>
+</div>
+
+<div id="liveMsg" class="sr-only" aria-live="polite"></div>
+
+<script type="module" src="js/main.js"></script>
+</body>
+</html>
