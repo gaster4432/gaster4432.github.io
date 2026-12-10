@@ -69,8 +69,9 @@ jobs:
           fi
 
           sudo apt-get update
-          # enigo's Wayland/libei backend links -lxkbcommon.
-          sudo apt-get install -y libxkbcommon-dev
+          # libxkbcommon-dev: enigo's Wayland/libei backend links -lxkbcommon.
+          # xvfb: headless display for the Electron tests.
+          sudo apt-get install -y libxkbcommon-dev xvfb
 
       - name: Install dependencies
         working-directory: peek-desktop
@@ -80,9 +81,36 @@ jobs:
         working-directory: peek-desktop
         run: npm run helper:build
 
+      - name: Integration test (Linux, headless)
+        if: matrix.platform == 'linux'
+        working-directory: peek-desktop
+        run: xvfb-run -a npx electron --no-sandbox scripts/integration-main.js
+
+      - name: Integration test (Windows)
+        if: matrix.platform == 'win'
+        working-directory: peek-desktop
+        run: npx electron scripts/integration-main.js
+
       - name: Package
         working-directory: peek-desktop
         run: npx electron-builder --${{ matrix.platform }} --publish never
+
+      - name: Smoke test packaged app (Linux)
+        if: matrix.platform == 'linux'
+        working-directory: peek-desktop
+        env:
+          PEEK_SMOKE: '1'
+        run: xvfb-run -a ./dist/linux-unpacked/peek-desktop --no-sandbox
+
+      - name: Smoke test packaged app (Windows)
+        if: matrix.platform == 'win'
+        working-directory: peek-desktop
+        shell: pwsh
+        env:
+          PEEK_SMOKE: '1'
+        run: |
+          $p = Start-Process -FilePath ".\dist\win-unpacked\Peek Desktop.exe" -PassThru -Wait
+          if ($p.ExitCode -ne 0) { throw "Packaged app exited with $($p.ExitCode)" }
 
       - uses: actions/upload-artifact@v4
         with:

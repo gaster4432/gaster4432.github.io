@@ -249,7 +249,9 @@ if (!gotLock) {
     capture.installDisplayMediaHandler();
     installIpc();
     createWindow();
-    createTray();
+    // A missing tray (headless CI, no status notifier) must never take the
+    // whole app down.
+    try { createTray(); } catch (err) { console.warn('[main] tray unavailable:', err.message); }
 
     consent.on('changed', (state) => {
       sendToRenderer('consent:changed', state);
