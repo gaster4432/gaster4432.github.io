@@ -23,7 +23,7 @@ try {
 
     # A re-run should behave like a clean install. The NSIS uninstaller is
     # silent here; wait for it to actually release the files before installing.
-    $installDir = Join-Path $env:LOCALAPPDATA 'Programs\Peek Desktop'
+    $installDir = Join-Path $env:LOCALAPPDATA 'Programs\peek-desktop'
     $uninstaller = Join-Path $installDir 'Uninstall Peek Desktop.exe'
     if (Test-Path -LiteralPath $uninstaller) {
         Write-Host 'Existing Peek Desktop install found - removing it first...' -ForegroundColor Cyan

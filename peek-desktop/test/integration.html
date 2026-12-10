@@ -42,7 +42,11 @@
     onInput: (ev) => {
       if (ev.t !== 'mouse') return;
       if (!remote) return fail('control arrived but no remote media track');
-      window.__result = `PASS control roundtrip at ${ev.x},${ev.y}; remote=${remote}`;
+      const sender = host.pc.getSenders().find(s => s.track && s.track.kind === 'video');
+      const params = sender && sender.getParameters();
+      const bitrate = params && params.encodings && params.encodings[0] && params.encodings[0].maxBitrate;
+      if (!bitrate || bitrate > 900000) return fail('low-bandwidth cap not applied: ' + bitrate);
+      window.__result = `PASS control roundtrip at ${ev.x},${ev.y}; remote=${remote}; cap=${bitrate}`;
     },
   });
 

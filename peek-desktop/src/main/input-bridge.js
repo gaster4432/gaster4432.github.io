@@ -21,13 +21,23 @@ function helperPath() {
   return fs.existsSync(dev) ? dev : null;
 }
 
+const MAX_RESTARTS = 5;
+const RESTART_WINDOW_MS = 60000;
+
 class InputBridge {
   constructor() {
     this.child = null;
-    this.state = 'missing'; // missing | starting | ready | error | stopped
+    this.state = 'missing'; // missing | starting | ready | restarting | error | stopped
     this.backend = null;
     this.onMessage = null;
     this.onState = null;
+    this.onFatal = null;
+
+    this.desiredToken = null;   // re-armed after a restart while consent holds
+    this.restartTimer = null;
+    this.restartAttempts = 0;
+    this.restartWindowStart = 0;
+    this.quitting = false;
   }
 
   setState(state, detail = '') {
@@ -37,6 +47,7 @@ class InputBridge {
 
   start() {
     if (this.child) return true;
+    if (this.quitting) return false;
     const bin = helperPath();
     if (!bin) {
       this.setState('missing', 'input helper was not built; screen sharing still works');
@@ -46,6 +57,7 @@ class InputBridge {
       this.child = spawn(bin, [], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
     } catch (err) {
       this.setState('error', err.message);
+      this.scheduleRestart(err.message);
       return false;
     }
     this.setState('starting');
@@ -56,7 +68,11 @@ class InputBridge {
       try { msg = JSON.parse(line); } catch { return; }
       if (msg.t === 'ready') {
         this.backend = msg.backend || msg.platform || 'native';
+        this.restartAttempts = 0;
+        this.restartWindowStart = 0;
         this.setState('ready');
+        // Consent may have survived the restart: put the token back.
+        if (this.desiredToken) this.send({ cmd: 'arm', token: this.desiredToken });
       } else if (msg.t === 'error') {
         this.setState('error', msg.message || 'input helper error');
       }
@@ -66,12 +82,43 @@ class InputBridge {
     this.child.stderr.on('data', (chunk) => {
       console.error('[input-helper]', chunk.toString().trim());
     });
+    this.child.on('error', (err) => {
+      this.setState('error', err.message);
+    });
     this.child.on('exit', (code) => {
       this.child = null;
-      this.setState(code === 0 ? 'stopped' : 'error', `input helper exited (${code})`);
+      if (this.quitting) {
+        this.setState('stopped');
+        return;
+      }
+      this.scheduleRestart(`input helper exited (${code})`);
     });
-    this.child.on('error', (err) => this.setState('error', err.message));
     return true;
+  }
+
+  // Bounded exponential restart. After MAX_RESTARTS in one minute we stop,
+  // report it, and let main decide to revoke control.
+  scheduleRestart(reason) {
+    if (this.quitting) return;
+    const now = Date.now();
+    if (!this.restartWindowStart || now - this.restartWindowStart > RESTART_WINDOW_MS) {
+      this.restartWindowStart = now;
+      this.restartAttempts = 0;
+    }
+    this.restartAttempts += 1;
+    if (this.restartAttempts > MAX_RESTARTS) {
+      this.setState('error', `input helper keeps failing: ${reason}`);
+      if (this.onFatal) this.onFatal(reason);
+      return;
+    }
+    const delay = Math.min(500 * 2 ** (this.restartAttempts - 1), 5000);
+    this.setState('restarting', `${reason}; retry ${this.restartAttempts}/${MAX_RESTARTS} in ${delay}ms`);
+    if (this.restartTimer) clearTimeout(this.restartTimer);
+    this.restartTimer = setTimeout(() => {
+      this.restartTimer = null;
+      if (this.quitting) return;
+      this.start();
+    }, delay);
   }
 
   send(message) {
@@ -85,10 +132,12 @@ class InputBridge {
   }
 
   arm(token) {
+    this.desiredToken = token;
     return this.send({ cmd: 'arm', token });
   }
 
   disarm() {
+    this.desiredToken = null;
     return this.send({ cmd: 'disarm' });
   }
 
@@ -98,6 +147,9 @@ class InputBridge {
   }
 
   quit() {
+    this.quitting = true;
+    this.desiredToken = null;
+    if (this.restartTimer) { clearTimeout(this.restartTimer); this.restartTimer = null; }
     this.send({ cmd: 'quit' });
     if (this.child) {
       try { this.child.stdin.end(); } catch {}

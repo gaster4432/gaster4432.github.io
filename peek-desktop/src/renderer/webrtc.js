@@ -13,6 +13,7 @@ window.PeekDesktop = window.PeekDesktop || {};
       this.role = opts.role;
       this.server = opts.server;
       this.stream = opts.stream || null;
+      this.lowBandwidth = opts.lowBandwidth !== false;
       this.onRemoteStream = opts.onRemoteStream || (() => {});
       this.onStatus = opts.onStatus || (() => {});
       this.onControlState = opts.onControlState || (() => {});
@@ -81,7 +82,11 @@ window.PeekDesktop = window.PeekDesktop || {};
       const pc = this.newPc();
       this.pc = pc;
 
-      for (const track of this.stream.getTracks()) pc.addTrack(track, this.stream);
+      for (const track of this.stream.getTracks()) {
+        try { track.contentHint = track.kind === 'video' ? 'text' : 'speech'; } catch {}
+        const sender = pc.addTrack(track, this.stream);
+        this.tuneSender(sender, track.kind).catch(() => {});
+      }
 
       // Created before the offer, so the data channels are negotiated in the
       // same SDP the mailbox already forwards. No server change needed.
@@ -91,6 +96,37 @@ window.PeekDesktop = window.PeekDesktop || {};
 
       this.onStatus({ stage: 'offering', negotiation });
       return pc;
+    }
+
+    // Screen content is mostly static. Capping bitrate, frame rate and
+    // resolution keeps the link usable on a bad connection and cuts the
+    // encode load when the pointer moves a lot. These are sender parameters,
+    // so they can change without renegotiation.
+    async tuneSender(sender, kind) {
+      if (!sender || !sender.track) return;
+      try {
+        const params = sender.getParameters();
+        if (!params.encodings || !params.encodings.length) params.encodings = [{}];
+        for (const enc of params.encodings) {
+          if (kind === 'audio') {
+            enc.maxBitrate = 24000;
+          } else {
+            enc.maxBitrate = this.lowBandwidth ? 900000 : 3500000;
+            enc.maxFramerate = this.lowBandwidth ? 12 : 30;
+            enc.scaleResolutionDownBy = this.lowBandwidth ? 1.5 : 1;
+          }
+        }
+        params.degradationPreference = 'maintain-resolution';
+        await sender.setParameters(params);
+      } catch {}
+    }
+
+    setLowBandwidth(enabled) {
+      this.lowBandwidth = !!enabled;
+      if (this.role !== 'host' || !this.pc) return;
+      for (const sender of this.pc.getSenders()) {
+        this.tuneSender(sender, sender.track?.kind).catch(() => {});
+      }
     }
 
     wireHostChannels() {
@@ -129,12 +165,12 @@ window.PeekDesktop = window.PeekDesktop || {};
       this.stopPing();
       this.pingTimer = setInterval(() => {
         if (!this.control || this.control.readyState !== 'open') return;
-        if (Date.now() - this.lastPong > 8000) {
+        if (Date.now() - this.lastPong > 6000) {
           this.endControl('keepalive-timeout');
           return;
         }
         try { this.control.send(JSON.stringify({ t: P.MSG.PING })); } catch {}
-      }, 4000);
+      }, 2000);
     }
 
     stopPing() {

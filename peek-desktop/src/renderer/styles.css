@@ -166,7 +166,12 @@ main { max-width: 1040px; margin: 0 auto; padding: 30px 22px 60px; }
 
 .guest-surface { outline: none; }
 .guest-surface:focus { border-color: var(--accent-2); box-shadow: 0 0 0 3px rgba(124, 92, 252, 0.18); }
-.guest-surface.capturing { border-color: var(--danger); box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.2); cursor: crosshair; }
+.guest-surface.capturing { border-color: var(--danger); box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.2); }
+.guest-surface video { cursor: none; }
+.guest-surface.capturing { cursor: none; }
+.control-overlay, .control-overlay * { cursor: auto; }
+.guest-surface:fullscreen { width: 100vw; height: 100vh; border: none; border-radius: 0; }
+.guest-surface:fullscreen video { max-height: 100vh; height: 100vh; }
 
 .control-overlay {
   position: absolute;

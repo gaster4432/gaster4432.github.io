@@ -36,6 +36,7 @@
         <h2>Share this screen</h2>
         <p>Pick a screen or window, send the code, and let the other person watch.</p>
         <label class="check"><input id="shareAudio" type="checkbox"> Share desktop audio</label>
+        <label class="check"><input id="lowBandwidth" type="checkbox" checked> Low bandwidth mode</label>
         <button id="hostBtn" class="btn btn-primary">Choose what to share</button>
         <p class="hint">Remote control is always off until you approve it in a dialog.</p>
       </article>
@@ -86,6 +87,7 @@
     <div class="session-head">
       <span id="guestStatus" class="pill">connecting…</span>
       <div class="row">
+        <button id="fullscreenBtn" class="btn">Full screen</button>
         <button id="requestControlBtn" class="btn" disabled>Request control</button>
         <button id="leaveBtn" class="btn btn-danger">Leave</button>
       </div>

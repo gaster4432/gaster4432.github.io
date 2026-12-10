@@ -6,6 +6,7 @@ const { app } = require('electron');
 const DEFAULTS = Object.freeze({
   signalServer: 'https://peek-signal.duckdns.org:6513',
   shareAudio: false,
+  lowBandwidth: true, // screen content is mostly static; cap it by default
   autoAllowControl: false, // never default to true; consent is per session
 });
 

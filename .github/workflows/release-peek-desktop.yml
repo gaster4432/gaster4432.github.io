@@ -182,6 +182,12 @@ jobs:
         working-directory: peek-desktop
         run: npm run test:install
 
+      - name: Installer script test (Windows)
+        if: matrix.platform == 'win'
+        working-directory: peek-desktop
+        shell: pwsh
+        run: ./test/install-ps1-test.ps1
+
       - name: Integration test (Linux, headless)
         if: matrix.platform == 'linux'
         working-directory: peek-desktop

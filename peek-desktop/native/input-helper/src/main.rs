@@ -190,7 +190,16 @@ impl Helper {
                 self.engine()?.scroll(steps, Axis::Vertical).map_err(|e| ApplyError::Fatal(e.to_string()))
             }
             InputEvent::Key { code, key, down } => match map_key(&code, &key) {
-                Some(k) => self.press_key(k, down).map_err(ApplyError::Fatal),
+                Some(k) => match self.press_key(k, down) {
+                    Ok(()) => Ok(()),
+                    Err(e) => {
+                        // One stubborn key (Alt on some hosts, for example)
+                        // must not end the whole control session. Release it
+                        // and keep going.
+                        let _ = self.press_key(k, false);
+                        Err(ApplyError::Warn(e))
+                    }
+                },
                 None => Err(ApplyError::Warn(format!("key not forwarded: {code}"))),
             },
         }
@@ -206,8 +215,8 @@ fn map_key(code: &str, typed: &str) -> Option<Key> {
         "ShiftRight" => Key::RShift,
         "ControlLeft" => Key::LControl,
         "ControlRight" => Key::RControl,
-        "AltLeft" | "AltRight" => Key::Alt,
-        "MetaLeft" | "MetaRight" => Key::Meta,
+        "AltLeft" | "AltRight" | "AltGraph" => Key::Alt,
+        "MetaLeft" | "MetaRight" | "OSLeft" | "OSRight" | "SuperLeft" | "SuperRight" => Key::Meta,
         "CapsLock" => Key::CapsLock,
         "Escape" => Key::Escape,
         "Tab" => Key::Tab,
@@ -368,6 +377,9 @@ fn main() {
                         helper.release_all();
                         error(e);
                         emit(serde_json::json!({ "t": "disarmed" }));
+                        // Let the Electron side restart the helper and re-arm
+                        // the same consent instead of silently losing control.
+                        std::process::exit(1);
                     }
                 }
             }

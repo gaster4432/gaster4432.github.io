@@ -235,6 +235,7 @@ window.PeekDesktop = window.PeekDesktop || {};
       role: 'host',
       server: state.settings.signalServer,
       stream,
+      lowBandwidth: $('lowBandwidth').checked,
       onStatus,
       onError,
       onControlRequest,
@@ -323,6 +324,13 @@ window.PeekDesktop = window.PeekDesktop || {};
     state.settings = await window.peekDesktop.getSettings();
     $('appVersion').textContent = 'v' + state.info.version;
     $('shareAudio').checked = !!state.settings.shareAudio;
+    $('lowBandwidth').checked = state.settings.lowBandwidth !== false;
+    $('lowBandwidth').addEventListener('change', () => {
+      const on = $('lowBandwidth').checked;
+      window.peekDesktop.setSettings({ lowBandwidth: on });
+      state.conn?.setLowBandwidth(on);
+      toast(on ? 'Low bandwidth mode on.' : 'Higher quality mode on.');
+    });
     if (state.info.wayland) {
       // The portal picker is video-only for now; a virtual audio source is a
       // separate setup step, so do not pretend the checkbox works.
@@ -379,6 +387,12 @@ window.PeekDesktop = window.PeekDesktop || {};
       if (state.viewer?.enabled) $('remoteSurface').focus();
     });
 
+    $('fullscreenBtn').addEventListener('click', toggleFullscreen);
+    $('remoteVideo').addEventListener('dblclick', toggleFullscreen);
+    document.addEventListener('fullscreenchange', () => {
+      $('fullscreenBtn').textContent = document.fullscreenElement ? 'Exit full screen' : 'Full screen';
+    });
+
     $('copyDiagBtn').addEventListener('click', async () => {
       try {
         await navigator.clipboard.writeText($('diagText').textContent);
@@ -389,6 +403,15 @@ window.PeekDesktop = window.PeekDesktop || {};
     });
 
     await refreshDiagnostics();
+  }
+
+  async function toggleFullscreen() {
+    try {
+      if (document.fullscreenElement) await document.exitFullscreen();
+      else await $('remoteSurface').requestFullscreen();
+    } catch (err) {
+      onError(err);
+    }
   }
 
   async function refreshDiagnostics() {
@@ -420,6 +443,24 @@ window.PeekDesktop = window.PeekDesktop || {};
     }
     if (control.detail) pill.title = control.detail;
   }
+
+  // Closing the window quits the app, so release the signaling room with a
+  // keepalive request instead of leaving the other side waiting.
+  window.addEventListener('beforeunload', () => {
+    const s = state.conn?.signal;
+    if (!s || !s.code) return;
+    const body = s.role === 'host'
+      ? { a: 'close' }
+      : { a: 'leave', attempt: s.attempt, negotiation: s.negotiation };
+    try {
+      fetch(s.server + s.roomPath(), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+        keepalive: true,
+      }).catch(() => {});
+    } catch {}
+  });
 
   init().catch(err => toast(err.message, true));
 })(window.PeekDesktop);

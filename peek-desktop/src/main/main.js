@@ -14,11 +14,40 @@ const capture = require('./capture');
 
 const KILL_HOTKEY = 'CommandOrControl+Alt+Shift+Q';
 
+// A smoke run must not collide with an installed Peek Desktop that is open
+// (single-instance lock and cache live in the same %APPDATA% folder).
+if (process.env.PEEK_SMOKE === '1') {
+  const smokeDir = path.join(os.tmpdir(), `peek-desktop-smoke-${process.pid}`);
+  app.setPath('userData', smokeDir);
+  app.setPath('cache', path.join(smokeDir, 'cache'));
+}
+
 let mainWindow = null;
 let tray = null;
 let quitting = false;
 const consent = new ConsentGate();
 const input = new InputBridge();
+
+// Pointer moves are coalesced to at most ~100 Hz before crossing the helper
+// boundary. The renderer already throttles to one per animation frame; this
+// stops high-refresh displays from flooding the input queue.
+let pendingPointer = null;
+let pointerTimer = null;
+function injectControlEvent(safe) {
+  if (!consent.granted) return;
+  if (safe.t !== 'mouse') {
+    input.inject(consent.token, safe);
+    return;
+  }
+  pendingPointer = safe;
+  if (pointerTimer) return;
+  pointerTimer = setTimeout(() => {
+    pointerTimer = null;
+    const next = pendingPointer;
+    pendingPointer = null;
+    if (next && consent.granted) input.inject(consent.token, next);
+  }, 10);
+}
 
 // Wayland needs the hint; harmless elsewhere. PipeWire capture is the
 // default on Wayland in current Electron, the feature flag keeps older
@@ -59,6 +88,8 @@ function updateTray() {
 }
 
 function revokeControl(reason = 'host') {
+  pendingPointer = null;
+  if (pointerTimer) { clearTimeout(pointerTimer); pointerTimer = null; }
   if (!consent.granted) return;
   consent.revoke(reason);
   input.disarm();
@@ -247,8 +278,7 @@ function installIpc() {
   ipcMain.on('control:event', (_e, ev) => {
     if (!consent.granted) return;
     const safe = sanitizeForHelper(ev);
-    if (!safe) return;
-    input.inject(consent.token, safe);
+    if (safe) injectControlEvent(safe);
   });
 
   ipcMain.handle('settings:get', () => loadSettings());
@@ -285,11 +315,16 @@ function createWindow() {
       const result = await mainWindow.webContents.executeJavaScript(
         `(async () => {
           if (!window.peekDesktop || !window.PeekDesktop || !window.PeekDesktop.PeekConnection) return '';
-          const d = await window.peekDesktop.diagnostics();
           // [hidden] must actually hide things even when a class sets display.
           const banner = document.getElementById('controlBanner');
           if (!banner || getComputedStyle(banner).display !== 'none') return '';
-          return d && d.platform ? d.platform : '';
+          // The native input helper should come up ready (it may be a moment).
+          for (let i = 0; i < 50; i++) {
+            const d = await window.peekDesktop.diagnostics();
+            if (d && d.platform && d.helper && d.helper.state === 'ready') return d.platform;
+            await new Promise(r => setTimeout(r, 100));
+          }
+          return '';
         })()`,
       ).catch(() => '');
       console.log(result ? 'PEEK_SMOKE_OK' : 'PEEK_SMOKE_FAIL');
@@ -297,12 +332,7 @@ function createWindow() {
     });
   }
 
-  mainWindow.on('close', (e) => {
-    if (!quitting && tray) {
-      e.preventDefault();
-      mainWindow.hide();
-    }
-  });
+  mainWindow.on('close', () => { quitting = true; });
   mainWindow.on('closed', () => { mainWindow = null; });
 }
 
@@ -337,10 +367,15 @@ if (!gotLock) {
       updateTray();
     });
     input.onState = (state) => sendToRenderer('control:helper-state', state);
+    input.onFatal = (reason) => {
+      logError('input-helper', 'gave up restarting: ' + reason);
+      revokeControl('input-helper-failed');
+    };
     input.onMessage = (msg) => {
       if (msg.t === 'error') {
+        // The helper exits after a fatal error and the bridge restarts it
+        // with the same consent. Only give up (onFatal) if that keeps failing.
         logError('input-helper', msg.message);
-        revokeControl('inject-error');
       } else if (msg.t === 'warn') {
         logError('input-helper-warning', msg.message);
       }
@@ -358,9 +393,9 @@ if (!gotLock) {
     });
   });
 
-  app.on('window-all-closed', () => {
-    if (process.platform !== 'darwin' && !tray) app.quit();
-  });
+  // Closing the window quits the app. It must not keep running in the
+  // background just because a tray icon exists.
+  app.on('window-all-closed', () => app.quit());
 
   app.on('before-quit', () => {
     quitting = true;
