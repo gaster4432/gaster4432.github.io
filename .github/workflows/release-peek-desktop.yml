@@ -297,4 +297,18 @@ jobs:
             exit 0
           fi
           git commit -m "chore(desktop): install manifests for v${{ needs.prepare.outputs.version }} [skip ci]"
-          git push
+
+          # Someone may have pushed to main while this run was building.
+          # Rebase onto the current branch and retry instead of failing.
+          branch="${GITHUB_REF_NAME:-main}"
+          for attempt in 1 2 3; do
+            git fetch origin "$branch"
+            git rebase "origin/$branch"
+            if git push origin "HEAD:$branch"; then
+              exit 0
+            fi
+            echo "Push rejected (attempt $attempt); retrying after rebase..."
+            sleep 5
+          done
+          echo "Could not push the manifests after 3 attempts." >&2
+          exit 1
