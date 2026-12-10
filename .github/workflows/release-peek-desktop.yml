@@ -45,10 +45,32 @@ jobs:
       - name: Install Linux build tools
         if: matrix.platform == 'linux'
         run: |
+          set -euo pipefail
+          . /etc/os-release
+          CODENAME="${UBUNTU_CODENAME:-$VERSION_CODENAME}"
+
+          # The ubuntu-26.04 image sometimes ships without usable Ubuntu apt
+          # sources (only the Microsoft repo). Add the archive directly when
+          # nothing points at it, so libxkbcommon-dev is actually installable.
+          if ! grep -Rqs 'archive\.ubuntu\.com' /etc/apt/sources.list /etc/apt/sources.list.d 2>/dev/null; then
+            echo "No archive.ubuntu.com source found; restoring it."
+            KEYRING=""
+            for k in /usr/share/keyrings/ubuntu-archive-keyring.gpg \
+                     /etc/apt/trusted.gpg.d/ubuntu-keyring-2012-archive.gpg; do
+              if [ -f "$k" ]; then KEYRING="$k"; break; fi
+            done
+            {
+              echo "Types: deb"
+              echo "URIs: http://archive.ubuntu.com/ubuntu/"
+              echo "Suites: $CODENAME $CODENAME-updates $CODENAME-security"
+              echo "Components: main restricted universe multiverse"
+              if [ -n "$KEYRING" ]; then echo "Signed-By: $KEYRING"; fi
+            } | sudo tee /etc/apt/sources.list.d/zz-ubuntu-archive.sources >/dev/null
+          fi
+
           sudo apt-get update
-          # libxkbcommon-dev: enigo's Wayland/libei backend links -lxkbcommon.
-          # libarchive-tools/rpm: electron-builder packaging.
-          sudo apt-get install -y libxkbcommon-dev libarchive-tools rpm
+          # enigo's Wayland/libei backend links -lxkbcommon.
+          sudo apt-get install -y libxkbcommon-dev
 
       - name: Install dependencies
         working-directory: peek-desktop
