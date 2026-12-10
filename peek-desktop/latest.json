@@ -1,19 +1,19 @@
 {
-  "version": "0.1.2",
-  "tag": "peek-desktop-v0.1.2",
+  "version": "0.1.3",
+  "tag": "peek-desktop-v0.1.3",
   "published": true,
   "windows": {
     "x64": {
       "name": "Peek-Desktop-Setup.exe",
-      "url": "https://github.com/gaster4432/gaster4432.github.io/releases/download/peek-desktop-v0.1.2/Peek-Desktop-Setup.exe",
-      "sha256": "0915964f7b343ede3b8b2a66ffcbbddefe76be9d819bc0121fa1001f9143fad7"
+      "url": "https://github.com/gaster4432/gaster4432.github.io/releases/download/peek-desktop-v0.1.3/Peek-Desktop-Setup.exe",
+      "sha256": "9dfac9a0d60fb3d99349727737e504fc1e17df6bb190cfe1d0a98407d13a474d"
     }
   },
   "linux": {
     "x64": {
-      "name": "Peek-Desktop-0.1.2-x64.zip",
-      "url": "https://github.com/gaster4432/gaster4432.github.io/releases/download/peek-desktop-v0.1.2/Peek-Desktop-0.1.2-x64.zip",
-      "sha256": "b95615caa5e2a26e299dfaf8c2c1dbeed56297716f784ff561f1844a50379951"
+      "name": "Peek-Desktop-0.1.3-x64.zip",
+      "url": "https://github.com/gaster4432/gaster4432.github.io/releases/download/peek-desktop-v0.1.3/Peek-Desktop-0.1.3-x64.zip",
+      "sha256": "9d3490f014c2768267369b946cf4b80ec25d268fdac99d86788578de8bd2127e"
     }
   }
 }
