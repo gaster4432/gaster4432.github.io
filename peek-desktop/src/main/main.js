@@ -1,4 +1,6 @@
 'use strict';
+const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const {
   app, BrowserWindow, ipcMain, dialog, globalShortcut, Menu, Tray, nativeImage, screen,
@@ -128,6 +130,42 @@ function sanitizeForHelper(ev) {
   }
 }
 
+function pathHas(bin) {
+  for (const dir of String(process.env.PATH || '').split(path.delimiter)) {
+    if (!dir) continue;
+    if (fs.existsSync(path.join(dir, bin))) return true;
+  }
+  return false;
+}
+
+// Everything needed to tell "the code is wrong" apart from "this machine
+// has no portal / no uinput permission". The UI shows this verbatim.
+function diagnostics() {
+  let uinput = { exists: false, writable: false };
+  if (process.platform === 'linux') {
+    uinput.exists = fs.existsSync('/dev/uinput');
+    if (uinput.exists) {
+      try { fs.accessSync('/dev/uinput', fs.constants.W_OK); uinput.writable = true; } catch {}
+    }
+  }
+  return {
+    app: app.getVersion(),
+    platform: process.platform,
+    arch: process.arch,
+    kernel: os.release(),
+    sessionType: process.env.XDG_SESSION_TYPE || '',
+    desktop: process.env.XDG_CURRENT_DESKTOP || '',
+    displayServerWayland: isWayland(),
+    uinput,
+    portalInstalled: process.platform === 'linux' ? pathHas('xdg-desktop-portal') : null,
+    helper: { state: input.state, backend: input.backend },
+    electron: process.versions.electron,
+    chrome: process.versions.chrome,
+    signalServer: loadSettings().signalServer,
+    sharedSource: capture.selectedInfo(),
+  };
+}
+
 function installIpc() {
   ipcMain.handle('app:info', () => ({
     version: app.getVersion(),
@@ -136,6 +174,8 @@ function installIpc() {
     signalServer: loadSettings().signalServer,
     control: { state: input.state, backend: input.backend },
   }));
+
+  ipcMain.handle('app:diagnostics', () => diagnostics());
 
   ipcMain.handle('capture:list-sources', () => capture.listSources());
   ipcMain.handle('capture:choose-source', (_e, id) => capture.chooseSource(String(id)));
@@ -210,10 +250,14 @@ function createWindow() {
   // preload and renderer modules loaded, then quit.
   if (process.env.PEEK_SMOKE === '1') {
     mainWindow.webContents.once('did-finish-load', async () => {
-      const ok = await mainWindow.webContents.executeJavaScript(
-        '!!window.peekDesktop && !!window.PeekDesktop && !!window.PeekDesktop.PeekConnection',
-      ).catch(() => false);
-      console.log(ok ? 'PEEK_SMOKE_OK' : 'PEEK_SMOKE_FAIL');
+      const result = await mainWindow.webContents.executeJavaScript(
+        `(async () => {
+          if (!window.peekDesktop || !window.PeekDesktop || !window.PeekDesktop.PeekConnection) return '';
+          const d = await window.peekDesktop.diagnostics();
+          return d && d.platform ? d.platform : '';
+        })()`,
+      ).catch(() => '');
+      console.log(result ? 'PEEK_SMOKE_OK' : 'PEEK_SMOKE_FAIL');
       setTimeout(() => app.quit(), 300);
     });
   }

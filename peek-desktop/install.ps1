@@ -21,6 +21,22 @@ try {
     if (-not $asset -or -not $asset.url) { Fail 'No Windows build has been published yet.' }
     if (-not $asset.sha256) { Fail 'The release manifest has no checksum.' }
 
+    # A re-run should behave like a clean install. The NSIS uninstaller is
+    # silent here; wait for it to actually release the files before installing.
+    $installDir = Join-Path $env:LOCALAPPDATA 'Programs\Peek Desktop'
+    $uninstaller = Join-Path $installDir 'Uninstall Peek Desktop.exe'
+    if (Test-Path -LiteralPath $uninstaller) {
+        Write-Host 'Existing Peek Desktop install found - removing it first...' -ForegroundColor Cyan
+        $old = Start-Process -FilePath $uninstaller -ArgumentList '/S' -Wait -PassThru
+        if ($old.ExitCode -ne 0) { throw "the old uninstaller exited with code $($old.ExitCode)" }
+        for ($i = 0; $i -lt 40 -and (Test-Path -LiteralPath $installDir); $i++) {
+            Start-Sleep -Milliseconds 500
+        }
+        if (Test-Path -LiteralPath $installDir) {
+            throw "the old install did not finish uninstalling: $installDir"
+        }
+    }
+
     $tmp = Join-Path $env:TEMP $asset.name
     if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Force }
 

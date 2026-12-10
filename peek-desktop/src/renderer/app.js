@@ -350,10 +350,31 @@ window.PeekDesktop = window.PeekDesktop || {};
     $('remoteSurface').addEventListener('click', () => {
       if (state.viewer?.enabled) $('remoteSurface').focus();
     });
+
+    $('copyDiagBtn').addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText($('diagText').textContent);
+        toast('Diagnostics copied.');
+      } catch {
+        toast('Could not copy diagnostics.', true);
+      }
+    });
+
+    await refreshDiagnostics();
+  }
+
+  async function refreshDiagnostics() {
+    try {
+      const d = await window.peekDesktop.diagnostics();
+      $('diagText').textContent = JSON.stringify(d, null, 2);
+    } catch (err) {
+      $('diagText').textContent = 'Could not collect diagnostics: ' + err.message;
+    }
   }
 
   function updateHelperPill(control) {
     const pill = $('helperPill');
+    refreshDiagnostics();
     if (!control) return;
     const stateName = control.state;
     if (stateName === 'ready') {

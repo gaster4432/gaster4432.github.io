@@ -242,6 +242,27 @@ main { max-width: 1040px; margin: 0 auto; padding: 30px 22px 60px; }
 .source .source-tag { font-size: 11px; color: var(--muted); }
 .source-empty { color: var(--muted); padding: 20px; text-align: center; grid-column: 1 / -1; }
 
+.diag {
+  margin-top: 22px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+  padding: 0 16px 16px;
+}
+.diag summary { cursor: pointer; padding: 14px 0; color: var(--muted); user-select: none; }
+.diag summary:hover { color: var(--text); }
+.diag pre {
+  margin: 0 0 10px;
+  background: #0d111a;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 12px;
+  overflow: auto;
+  max-height: 300px;
+  font: 12px/1.55 ui-monospace, SFMono-Regular, Consolas, monospace;
+  color: #cbd5e1;
+}
+
 .toast {
   position: fixed;
   bottom: 22px;

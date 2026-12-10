@@ -33,9 +33,13 @@ for arg in "$@"; do
   esac
 done
 
-if [ "$UNINSTALL" = 1 ]; then
+remove_install() {
   rm -rf "$INSTALL_DIR"
   rm -f "$BIN_DIR/peek-desktop" "$DESKTOP_DIR/peek-desktop.desktop" "$ICON_DIR/peek-desktop.png"
+}
+
+if [ "$UNINSTALL" = 1 ]; then
+  remove_install
   say "Peek Desktop removed."
   exit 0
 fi
@@ -50,6 +54,13 @@ esac
 command -v curl >/dev/null 2>&1 || die "curl is required"
 if ! command -v sha256sum >/dev/null 2>&1 && ! command -v shasum >/dev/null 2>&1; then
   die "sha256sum or shasum is required"
+fi
+
+# A re-run must behave like a clean install. Leftover files from an older
+# version are the most common reason an update seems to change nothing.
+if [ -d "$INSTALL_DIR" ] || [ -e "$BIN_DIR/peek-desktop" ] || [ -e "$DESKTOP_DIR/peek-desktop.desktop" ]; then
+  say "Existing Peek Desktop install found - removing it first."
+  remove_install
 fi
 
 TMP="$(mktemp -d)"

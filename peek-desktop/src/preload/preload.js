@@ -9,6 +9,7 @@ function subscribe(channel, callback) {
 
 contextBridge.exposeInMainWorld('peekDesktop', {
   info: () => ipcRenderer.invoke('app:info'),
+  diagnostics: () => ipcRenderer.invoke('app:diagnostics'),
 
   listSources: () => ipcRenderer.invoke('capture:list-sources'),
   chooseSource: (id) => ipcRenderer.invoke('capture:choose-source', id),
