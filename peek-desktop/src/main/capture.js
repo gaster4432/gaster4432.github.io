@@ -80,19 +80,33 @@ function isWayland() {
 }
 
 function installDisplayMediaHandler() {
-  // Wayland does not let us enumerate capture sources without the portal, so
-  // there we hand the choice to the system picker (the compositor's own
-  // dialog). Elsewhere our picker is used so we know which display was
-  // shared and can map control coordinates into it.
-  session.defaultSession.setDisplayMediaRequestHandler((request, callback) => {
-    if (!selected) {
-      callback({});
-      return;
+  // This is the flow Electron documents for Linux/PipeWire: when we do not
+  // already have a source, getSources() runs the portal picker (KDE's on the
+  // Deck) and returns the single source the person selected. Calling it here
+  // means one picker, no empty source grid, and we still learn the display
+  // for control-coordinate mapping.
+  session.defaultSession.setDisplayMediaRequestHandler(async (request, callback) => {
+    try {
+      if (!selected) {
+        // Ask for screens only: on PipeWire a mixed request is reported back
+        // as a window capture, which would make control look unsupported.
+        const sources = await desktopCapturer.getSources({ types: ['screen'] });
+        if (!sources.length) {
+          callback(null);
+          return;
+        }
+        const source = sources[0];
+        selected = { source, display: displayForSource(source) };
+      }
+      const options = { video: selected.source };
+      if (request.audioRequested) options.audio = 'loopback';
+      callback(options);
+    } catch {
+      // The docs' example also denies the request when getSources rejects,
+      // which is what a cancelled portal picker does.
+      callback(null);
     }
-    const options = { video: selected.source };
-    if (request.audioRequested) options.audio = 'loopback';
-    callback(options);
-  }, { useSystemPicker: process.platform === 'linux' });
+  }, { useSystemPicker: false });
 }
 
 module.exports = {

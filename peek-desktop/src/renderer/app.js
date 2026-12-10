@@ -68,7 +68,11 @@ window.PeekDesktop = window.PeekDesktop || {};
   }
 
   function onError(err) {
-    toast(err && err.message ? err.message : String(err), true);
+    const message = err && err.message ? err.message : String(err);
+    const detail = err && err.name ? `${err.name}: ${message}` : message;
+    window.peekDesktop.logError?.('app', detail);
+    refreshDiagnostics();
+    toast(message, true);
   }
 
   function onRemoteStream(stream) {
@@ -193,12 +197,16 @@ window.PeekDesktop = window.PeekDesktop || {};
   async function startHost(sourceId) {
     if (sourceId) await window.peekDesktop.chooseSource(sourceId);
     const wantsAudio = $('shareAudio').checked;
-    await window.peekDesktop.setSettings({ shareAudio: wantsAudio });
 
-    const waylandHint = (err) => state.info?.wayland
-      ? new Error('Screen capture failed on Wayland. Make sure xdg-desktop-portal and a portal backend (KDE, GNOME or wlr) are installed. ' + (err?.message || ''))
-      : err;
+    const waylandHint = (err) => {
+      const detail = `${err?.name || 'Error'}: ${err?.message || err}`;
+      if (!state.info?.wayland) return new Error(detail);
+      return new Error('Screen capture failed on Wayland (' + detail + '). ' +
+        'Check that xdg-desktop-portal and xdg-desktop-portal-kde are installed and running.');
+    };
 
+    // Capture first: getDisplayMedia needs the click's user activation, and
+    // awaiting an IPC round-trip before it can lose that activation.
     let stream;
     try {
       stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: wantsAudio });
@@ -214,6 +222,7 @@ window.PeekDesktop = window.PeekDesktop || {};
         throw waylandHint(err);
       }
     }
+    window.peekDesktop.setSettings({ shareAudio: wantsAudio }).catch(() => {});
 
     state.stream = stream;
     state.mode = 'host';
@@ -237,6 +246,7 @@ window.PeekDesktop = window.PeekDesktop || {};
     const code = await conn.startHost();
     $('roomCode').textContent = code;
     $('codePanel').hidden = false;
+    refreshDiagnostics();
 
     const videoTrack = stream.getVideoTracks()[0];
     if (videoTrack) videoTrack.addEventListener('ended', () => stopHost(), { once: true });
@@ -313,6 +323,13 @@ window.PeekDesktop = window.PeekDesktop || {};
     state.settings = await window.peekDesktop.getSettings();
     $('appVersion').textContent = 'v' + state.info.version;
     $('shareAudio').checked = !!state.settings.shareAudio;
+    if (state.info.wayland) {
+      // The portal picker is video-only for now; a virtual audio source is a
+      // separate setup step, so do not pretend the checkbox works.
+      $('shareAudio').checked = false;
+      $('shareAudio').disabled = true;
+      $('shareAudio').closest('label').title = 'Desktop audio capture is not available on Wayland yet.';
+    }
     updateHelperPill(state.info.control);
 
     window.peekDesktop.onHelperState(updateHelperPill);

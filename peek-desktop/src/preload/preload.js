@@ -20,6 +20,7 @@ contextBridge.exposeInMainWorld('peekDesktop', {
   revokeConsent: () => ipcRenderer.send('consent:revoke'),
   consentState: () => ipcRenderer.invoke('consent:state'),
   controlEvent: (event) => ipcRenderer.send('control:event', event),
+  logError: (scope, message) => ipcRenderer.send('app:log-error', scope, message),
 
   getSettings: () => ipcRenderer.invoke('settings:get'),
   setSettings: (patch) => ipcRenderer.invoke('settings:set', patch),

@@ -2,6 +2,7 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { execFileSync } = require('node:child_process');
 const {
   app, BrowserWindow, ipcMain, dialog, globalShortcut, Menu, Tray, nativeImage, screen,
 } = require('electron');
@@ -130,12 +131,37 @@ function sanitizeForHelper(ev) {
   }
 }
 
-function pathHas(bin) {
-  for (const dir of String(process.env.PATH || '').split(path.delimiter)) {
-    if (!dir) continue;
-    if (fs.existsSync(path.join(dir, bin))) return true;
-  }
-  return false;
+// Keep the last errors in memory so the Diagnostics panel can show what
+// actually failed, even when the toast is gone by the time the user looks.
+const recentErrors = [];
+function logError(scope, message) {
+  recentErrors.push({
+    at: new Date().toISOString(),
+    scope: String(scope || 'app').slice(0, 40),
+    message: String(message || '').slice(0, 500),
+  });
+  if (recentErrors.length > 20) recentErrors.shift();
+}
+
+function portalInfo() {
+  if (process.platform !== 'linux') return null;
+  const candidates = [
+    '/usr/lib/xdg-desktop-portal',
+    '/usr/libexec/xdg-desktop-portal',
+    '/usr/bin/xdg-desktop-portal',
+  ];
+  const installed = candidates.some(p => fs.existsSync(p));
+  let serviceRunning = false;
+  try {
+    execFileSync('busctl', ['--user', 'status', 'org.freedesktop.portal.Desktop'], { stdio: 'ignore' });
+    serviceRunning = true;
+  } catch {}
+  let backends = [];
+  try {
+    backends = fs.readdirSync('/usr/share/xdg-desktop-portal/portals')
+      .filter(f => f.endsWith('.portal'));
+  } catch {}
+  return { installed, serviceRunning, backends };
 }
 
 // Everything needed to tell "the code is wrong" apart from "this machine
@@ -156,13 +182,18 @@ function diagnostics() {
     sessionType: process.env.XDG_SESSION_TYPE || '',
     desktop: process.env.XDG_CURRENT_DESKTOP || '',
     displayServerWayland: isWayland(),
+    displays: {
+      wayland: !!process.env.WAYLAND_DISPLAY,
+      x11: !!process.env.DISPLAY,
+    },
     uinput,
-    portalInstalled: process.platform === 'linux' ? pathHas('xdg-desktop-portal') : null,
+    portal: portalInfo(),
     helper: { state: input.state, backend: input.backend },
     electron: process.versions.electron,
     chrome: process.versions.chrome,
     signalServer: loadSettings().signalServer,
     sharedSource: capture.selectedInfo(),
+    recentErrors,
   };
 }
 
@@ -176,6 +207,7 @@ function installIpc() {
   }));
 
   ipcMain.handle('app:diagnostics', () => diagnostics());
+  ipcMain.on('app:log-error', (_e, scope, message) => logError(scope, message));
 
   ipcMain.handle('capture:list-sources', () => capture.listSources());
   ipcMain.handle('capture:choose-source', (_e, id) => capture.chooseSource(String(id)));
@@ -306,7 +338,12 @@ if (!gotLock) {
     });
     input.onState = (state) => sendToRenderer('control:helper-state', state);
     input.onMessage = (msg) => {
-      if (msg.t === 'error') revokeControl('inject-error');
+      if (msg.t === 'error') {
+        logError('input-helper', msg.message);
+        revokeControl('inject-error');
+      } else if (msg.t === 'warn') {
+        logError('input-helper-warning', msg.message);
+      }
     };
     input.start();
 
