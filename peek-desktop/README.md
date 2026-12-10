@@ -89,6 +89,19 @@ Both read the manifest from GitHub Pages, verify SHA256, and install per-user.
 - **Wayland (KDE/SteamOS Desktop Mode)**: capture through the desktop portal and
   PipeWire. Control uses enigo's libei backend through the RemoteDesktop portal
   when the desktop exposes it; otherwise the app is view-only and says so.
+
+### Linux control backends
+
+The Rust helper picks a backend at runtime:
+
+1. **uinput** when `/dev/uinput` is writable. This works on Wayland and X11
+   without a portal and is the recommended path. `install.sh` prints the
+   group/udev hint if the device is not writable.
+2. **enigo/libei** through the RemoteDesktop portal on Wayland.
+3. **enigo/XTest** on X11.
+
+Set `PEEK_INPUT_BACKEND=enigo` to force the portal/X11 path when a compositor
+ignores virtual uinput devices.
 - **Steam Deck**: use Desktop Mode. The installer never touches the read-only
   filesystem.
 

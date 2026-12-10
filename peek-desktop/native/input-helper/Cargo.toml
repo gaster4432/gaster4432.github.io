@@ -17,6 +17,9 @@ enigo = "0.6.1"
 # which is the only supported way to inject input there. X11 still works
 # through the default x11rb backend.
 enigo = { version = "0.6.1", features = ["libei_smol"] }
+# uinput is the fallback (and the preferred backend when /dev/uinput is
+# writable): it works on Wayland and X11 without a portal.
+evdev = "0.13"
 
 [profile.release]
 strip = true

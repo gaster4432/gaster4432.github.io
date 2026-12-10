@@ -1,7 +1,7 @@
 'use strict';
 const path = require('node:path');
 const {
-  app, BrowserWindow, ipcMain, dialog, globalShortcut, Menu, Tray, nativeImage,
+  app, BrowserWindow, ipcMain, dialog, globalShortcut, Menu, Tray, nativeImage, screen,
 } = require('electron');
 
 const { loadSettings, saveSettings } = require('./settings');
@@ -79,17 +79,29 @@ function grantControl(mode = 'session') {
 }
 
 // Map the guest's normalised pointer position into the shared display's
-// pixel space. Mixed-DPI multi-monitor setups are best effort in v1; the
-// chosen display's own scale factor is what we use.
+// pixel space (for enigo) and into the whole virtual desktop (for uinput).
+// With the Wayland system picker we do not know which display was shared,
+// so the primary display is used. Mixed-DPI multi-monitor setups are best
+// effort in v1; the chosen display's own scale factor is what we use.
 function mapPointer(nx, ny) {
   const info = capture.selectedInfo();
-  const display = info?.display;
+  const display = info?.display || screen.getPrimaryDisplay();
   if (!display) return null;
   const b = display.bounds;
   const sf = display.scaleFactor || 1;
+  const displays = screen.getAllDisplays();
+  const minX = Math.min(...displays.map(d => d.bounds.x));
+  const minY = Math.min(...displays.map(d => d.bounds.y));
+  const maxX = Math.max(...displays.map(d => d.bounds.x + d.bounds.width));
+  const maxY = Math.max(...displays.map(d => d.bounds.y + d.bounds.height));
+  const vw = Math.max(1, maxX - minX);
+  const vh = Math.max(1, maxY - minY);
+  const clamp01 = v => (v < 0 ? 0 : v > 1 ? 1 : v);
   return {
     x: Math.round((b.x + nx * b.width) * sf),
     y: Math.round((b.y + ny * b.height) * sf),
+    nx: clamp01((b.x - minX + nx * b.width) / vw),
+    ny: clamp01((b.y - minY + ny * b.height) / vh),
   };
 }
 
@@ -97,8 +109,10 @@ function sanitizeForHelper(ev) {
   if (!ev || typeof ev !== 'object') return null;
   switch (ev.t) {
     case 'mouse': {
-      const p = mapPointer(Number(ev.x), Number(ev.y));
-      return p ? { t: 'mouse', x: p.x, y: p.y } : null;
+      const nx = Number(ev.x), ny = Number(ev.y);
+      if (!Number.isFinite(nx) || !Number.isFinite(ny)) return null;
+      const p = mapPointer(nx, ny);
+      return p ? { t: 'mouse', x: p.x, y: p.y, nx: p.nx, ny: p.ny } : null;
     }
     case 'button':
       if (![0, 1, 2].includes(ev.b) || typeof ev.down !== 'boolean') return null;
@@ -133,10 +147,14 @@ function installIpc() {
     if (input.state === 'missing') {
       return { granted: false, reason: 'input helper is not installed in this build' };
     }
-    if (!capture.selectedInfo()?.controllable) {
+    const source = capture.selectedInfo();
+    if (source && !source.controllable) {
       return { granted: false, reason: 'only full-screen shares can be controlled' };
     }
     if (input.state !== 'ready') input.start();
+    const detail = source
+      ? 'Only allow someone you trust. You can stop control at any time with the red banner, the tray menu, or Ctrl+Alt+Shift+Q.'
+      : 'You are using the system screen picker, so control maps to your primary display. Only allow this if you shared a full screen. Only allow someone you trust. You can stop control at any time with the red banner, the tray menu, or Ctrl+Alt+Shift+Q.';
     const { response } = await dialog.showMessageBox(mainWindow, {
       type: 'warning',
       buttons: ['Deny', 'Allow control'],
@@ -145,7 +163,7 @@ function installIpc() {
       noLink: true,
       title: 'Remote control request',
       message: 'The person viewing your screen wants to control your mouse and keyboard.',
-      detail: 'Only allow someone you trust. You can stop control at any time with the red banner, the tray menu, or Ctrl+Alt+Shift+Q.',
+      detail,
     });
     if (response !== 1) return { granted: false, reason: 'host-declined' };
     return grantControl('session');

@@ -19,6 +19,9 @@ use enigo::{
 };
 use serde::Deserialize;
 
+#[cfg(target_os = "linux")]
+mod uinput;
+
 #[derive(Debug, Deserialize)]
 #[serde(tag = "cmd", rename_all = "lowercase")]
 enum Command {
@@ -32,9 +35,23 @@ enum Command {
 #[derive(Debug, Deserialize)]
 #[serde(tag = "t", rename_all = "lowercase")]
 enum InputEvent {
-    Mouse { x: i32, y: i32 },
-    Button { b: u8, down: bool },
-    Wheel { dy: f64 },
+    Mouse {
+        x: i32,
+        y: i32,
+        #[serde(default)]
+        #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+        nx: f64,
+        #[serde(default)]
+        #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+        ny: f64,
+    },
+    Button {
+        b: u8,
+        down: bool,
+    },
+    Wheel {
+        dy: f64,
+    },
     Key {
         code: String,
         #[serde(default)]
@@ -56,6 +73,10 @@ impl From<String> for ApplyError {
 
 struct Helper {
     enigo: Option<Enigo>,
+    #[cfg(target_os = "linux")]
+    uinput: Option<uinput::UinputBackend>,
+    #[cfg(target_os = "linux")]
+    uinput_failed: bool,
     armed: Option<String>,
     pressed_keys: Vec<Key>,
     pressed_set: HashSet<Key>,
@@ -66,6 +87,10 @@ impl Helper {
     fn new() -> Self {
         Self {
             enigo: None,
+            #[cfg(target_os = "linux")]
+            uinput: None,
+            #[cfg(target_os = "linux")]
+            uinput_failed: false,
             armed: None,
             pressed_keys: Vec::new(),
             pressed_set: HashSet::new(),
@@ -75,13 +100,18 @@ impl Helper {
 
     fn engine(&mut self) -> Result<&mut Enigo, String> {
         if self.enigo.is_none() {
-            let enigo = Enigo::new(&Settings::default()).map_err(|e| format!("could not start input backend: {e}"))?;
+            let enigo = Enigo::new(&Settings::default())
+                .map_err(|e| format!("could not start input backend: {e}"))?;
             self.enigo = Some(enigo);
         }
         Ok(self.enigo.as_mut().expect("just set"))
     }
 
     fn release_all(&mut self) {
+        #[cfg(target_os = "linux")]
+        if let Some(dev) = self.uinput.as_mut() {
+            dev.release_all();
+        }
         if let Some(enigo) = self.enigo.as_mut() {
             for button in self.pressed_buttons.drain(..).rev() {
                 let _ = enigo.button(button, Direction::Release);
@@ -90,6 +120,8 @@ impl Helper {
                 let _ = enigo.key(key, Direction::Release);
             }
         }
+        self.pressed_buttons.clear();
+        self.pressed_keys.clear();
         self.pressed_set.clear();
     }
 
@@ -109,8 +141,24 @@ impl Helper {
     }
 
     fn apply(&mut self, event: InputEvent) -> Result<(), ApplyError> {
+        // On Linux, uinput is the most reliable backend: it works on both
+        // Wayland and X11 without a portal, as long as /dev/uinput is
+        // writable. Fall back to enigo (XTest / libei) when it is not.
+        #[cfg(target_os = "linux")]
+        {
+            if prefer_uinput() && self.uinput.is_none() && !self.uinput_failed {
+                match uinput::UinputBackend::new() {
+                    Ok(dev) => self.uinput = Some(dev),
+                    Err(_) => self.uinput_failed = true,
+                }
+            }
+            if let Some(dev) = self.uinput.as_mut() {
+                return dev.apply(&event).map_err(ApplyError::Fatal);
+            }
+        }
+
         match event {
-            InputEvent::Mouse { x, y } => self
+            InputEvent::Mouse { x, y, .. } => self
                 .engine()?
                 .move_mouse(x, y, Coordinate::Abs)
                 .map_err(|e| ApplyError::Fatal(e.to_string())),
@@ -245,15 +293,42 @@ fn warn(message: impl Into<String>) {
     emit(serde_json::json!({ "t": "warn", "message": message.into() }));
 }
 
-fn main() {
-    let platform = if cfg!(target_os = "windows") { "windows" } else { "linux" };
-    let backend = if cfg!(target_os = "linux") && std::env::var_os("WAYLAND_DISPLAY").is_some() {
+#[cfg(target_os = "linux")]
+fn uinput_writable() -> bool {
+    std::fs::OpenOptions::new().write(true).open("/dev/uinput").is_ok()
+}
+
+// uinput works on Wayland and X11 without a portal, so it wins when the
+// user can write to /dev/uinput. PEEK_INPUT_BACKEND=enigo forces the
+// XTest/libei path (useful when a compositor ignores virtual devices).
+#[cfg(target_os = "linux")]
+fn prefer_uinput() -> bool {
+    if std::env::var("PEEK_INPUT_BACKEND").ok().as_deref() == Some("enigo") {
+        return false;
+    }
+    uinput_writable()
+}
+
+#[cfg(target_os = "linux")]
+fn linux_backend() -> &'static str {
+    if prefer_uinput() {
+        "uinput"
+    } else if std::env::var_os("WAYLAND_DISPLAY").is_some() {
         "enigo-libei"
-    } else if cfg!(target_os = "linux") {
-        "enigo-x11"
     } else {
-        "enigo-win32"
-    };
+        "enigo-x11"
+    }
+}
+
+fn main() {
+    #[cfg(target_os = "linux")]
+    let platform = "linux";
+    #[cfg(not(target_os = "linux"))]
+    let platform = "windows";
+    #[cfg(target_os = "linux")]
+    let backend = linux_backend();
+    #[cfg(not(target_os = "linux"))]
+    let backend = "enigo-win32";
     emit(serde_json::json!({ "t": "ready", "platform": platform, "backend": backend }));
 
     let mut helper = Helper::new();

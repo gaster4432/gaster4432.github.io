@@ -139,6 +139,15 @@ case ":$PATH:" in
   *) say "  note: $BIN_DIR is not in PATH" ;;
 esac
 
+if [ -e /dev/uinput ] && [ ! -w /dev/uinput ]; then
+  say ""
+  say "Remote control can use uinput on Linux (works on Wayland and X11),"
+  say "but /dev/uinput is not writable by $USER. Either:"
+  say "  sudo usermod -aG input $USER    (then log out and back in), or"
+  say "  add a udev rule: KERNEL==\"uinput\", GROUP=\"input\", MODE=\"0660\""
+  say "Without it the app falls back to the desktop portal or X11."
+fi
+
 if [ -r /proc/sys/kernel/unprivileged_userns_clone ] && [ "$(cat /proc/sys/kernel/unprivileged_userns_clone)" = 0 ]; then
   say ""
   say "Note: unprivileged user namespaces are disabled, so Electron's sandbox"

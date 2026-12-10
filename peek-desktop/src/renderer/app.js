@@ -127,6 +127,12 @@ window.PeekDesktop = window.PeekDesktop || {};
 
   // ── host session ────────────────────────────────────────
   async function openSources() {
+    // Wayland cannot enumerate capture sources outside the portal, so the
+    // compositor's own picker is used instead of our empty grid.
+    if (state.info?.wayland) {
+      startHost(null).catch((err) => { onError(err); stopHost(); });
+      return;
+    }
     $('sourceGrid').innerHTML = '<div class="source-empty">Looking for screens and windows…</div>';
     $('sourceModal').hidden = false;
     try {
@@ -174,9 +180,13 @@ window.PeekDesktop = window.PeekDesktop || {};
   }
 
   async function startHost(sourceId) {
-    await window.peekDesktop.chooseSource(sourceId);
+    if (sourceId) await window.peekDesktop.chooseSource(sourceId);
     const wantsAudio = $('shareAudio').checked;
     await window.peekDesktop.setSettings({ shareAudio: wantsAudio });
+
+    const waylandHint = (err) => state.info?.wayland
+      ? new Error('Screen capture failed on Wayland. Make sure xdg-desktop-portal and a portal backend (KDE, GNOME or wlr) are installed. ' + (err?.message || ''))
+      : err;
 
     let stream;
     try {
@@ -184,9 +194,13 @@ window.PeekDesktop = window.PeekDesktop || {};
     } catch (err) {
       if (wantsAudio) {
         toast('Desktop audio was not available; sharing video only.', true);
-        stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
+        try {
+          stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
+        } catch (retryErr) {
+          throw waylandHint(retryErr);
+        }
       } else {
-        throw err;
+        throw waylandHint(err);
       }
     }
 

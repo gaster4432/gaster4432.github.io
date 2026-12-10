@@ -74,11 +74,16 @@ function selectedInfo() {
 // getDisplayMedia() in the renderer resolves through this handler. Audio is
 // requested as loopback; platforms that cannot provide it simply produce a
 // video-only stream.
+function isWayland() {
+  return process.platform === 'linux' &&
+    String(process.env.XDG_SESSION_TYPE || '').toLowerCase() === 'wayland';
+}
+
 function installDisplayMediaHandler() {
-  // Our own picker is used everywhere so we know which display was shared
-  // and can map control coordinates into it. On Wayland the portal may
-  // still show its own dialog as well; that is a cosmetic cost worth paying
-  // for having a known display.
+  // Wayland does not let us enumerate capture sources without the portal, so
+  // there we hand the choice to the system picker (the compositor's own
+  // dialog). Elsewhere our picker is used so we know which display was
+  // shared and can map control coordinates into it.
   session.defaultSession.setDisplayMediaRequestHandler((request, callback) => {
     if (!selected) {
       callback({});
@@ -87,10 +92,10 @@ function installDisplayMediaHandler() {
     const options = { video: selected.source };
     if (request.audioRequested) options.audio = 'loopback';
     callback(options);
-  }, { useSystemPicker: false });
+  }, { useSystemPicker: isWayland() });
 }
 
 module.exports = {
-  listSources, chooseSource, clearSource, selectedInfo,
+  listSources, chooseSource, clearSource, selectedInfo, isWayland,
   installDisplayMediaHandler, publicDisplay,
 };
