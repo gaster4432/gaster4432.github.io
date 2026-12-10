@@ -1,9 +1,16 @@
 #!/usr/bin/env node
 // Regenerates latest.json and the two text manifests the shell installers
 // read. Run after `npm run dist`, then commit the manifest files.
+//
+//   node scripts/make-latest-json.mjs                  hash local dist/ artifacts
+//   node scripts/make-latest-json.mjs --from-release   use GitHub's asset digests
+//
+// --from-release needs the `gh` CLI logged in, and is the right choice when
+// the assets are already on a release and you do not want to download them.
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -12,6 +19,7 @@ const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'))
 const distDir = path.join(root, 'dist');
 const tag = `peek-desktop-v${pkg.version}`;
 const releaseBase = `https://github.com/gaster4432/gaster4432.github.io/releases/download/${tag}`;
+const fromRelease = process.argv.includes('--from-release');
 
 function listDist() {
   try { return fs.readdirSync(distDir); } catch { return []; }
@@ -30,7 +38,35 @@ function assetFor(name) {
   };
 }
 
+function releaseAssets() {
+  const gh = process.platform === 'win32' ? 'gh.exe' : 'gh';
+  let raw;
+  try {
+    raw = execFileSync(gh, ['release', 'view', tag, '--json', 'assets'], { encoding: 'utf8' });
+  } catch (err) {
+    console.error(`Could not read release ${tag} with gh: ${err.message}`);
+    console.error('Is the release published and is gh logged in?');
+    process.exit(1);
+  }
+  return JSON.parse(raw).assets.map(a => ({
+    name: a.name,
+    url: a.url,
+    sha256: String(a.digest || '').replace(/^sha256:/, ''),
+  }));
+}
+
+const online = fromRelease ? releaseAssets() : null;
+
 function pick(pattern) {
+  if (online) {
+    const found = online.find(a => pattern.test(a.name));
+    if (!found) return null;
+    if (!found.sha256) {
+      console.error(`Release asset ${found.name} has no sha256 digest; GitHub did not report one.`);
+      process.exit(1);
+    }
+    return { name: found.name, url: found.url, sha256: found.sha256 };
+  }
   const name = listDist().find(n => pattern.test(n));
   return name ? assetFor(name) : null;
 }
@@ -61,4 +97,4 @@ fs.writeFileSync(path.join(root, 'latest-windows.txt'), textManifest(windows));
 fs.writeFileSync(path.join(root, 'latest-linux.txt'), textManifest(linux));
 
 console.log(`Peek Desktop ${pkg.version}: ${windows ? 'windows ok' : 'no windows build'}, ${linux ? 'linux ok' : 'no linux build'}`);
-if (!windows && !linux) console.log('No artifacts in dist/ - manifests say "not published yet".');
+if (!windows && !linux) console.log('No artifacts found - manifests say "not published yet".');
