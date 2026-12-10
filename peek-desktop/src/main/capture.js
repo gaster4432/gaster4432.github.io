@@ -92,7 +92,7 @@ function installDisplayMediaHandler() {
     const options = { video: selected.source };
     if (request.audioRequested) options.audio = 'loopback';
     callback(options);
-  }, { useSystemPicker: isWayland() });
+  }, { useSystemPicker: process.platform === 'linux' });
 }
 
 module.exports = {

@@ -177,6 +177,11 @@ jobs:
         working-directory: peek-desktop
         run: npm run helper:build
 
+      - name: Installer test (Linux)
+        if: matrix.platform == 'linux'
+        working-directory: peek-desktop
+        run: npm run test:install
+
       - name: Integration test (Linux, headless)
         if: matrix.platform == 'linux'
         working-directory: peek-desktop

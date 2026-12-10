@@ -147,7 +147,18 @@ window.PeekDesktop = window.PeekDesktop || {};
     const grid = $('sourceGrid');
     grid.replaceChildren();
     if (!sources.length) {
-      grid.innerHTML = '<div class="source-empty">No screens or windows found.</div>';
+      const box = document.createElement('div');
+      box.className = 'source-empty';
+      box.append('No screens or windows were listed. ');
+      const btn = document.createElement('button');
+      btn.className = 'btn btn-sm';
+      btn.textContent = 'Use the system picker';
+      btn.addEventListener('click', () => {
+        $('sourceModal').hidden = true;
+        startHost(null).catch((err) => { onError(err); stopHost(); });
+      });
+      box.append(btn);
+      grid.append(box);
       return;
     }
     for (const s of sources) {

@@ -27,6 +27,9 @@ try {
     $uninstaller = Join-Path $installDir 'Uninstall Peek Desktop.exe'
     if (Test-Path -LiteralPath $uninstaller) {
         Write-Host 'Existing Peek Desktop install found - removing it first...' -ForegroundColor Cyan
+        # A running instance would block the uninstaller and keep the old UI.
+        Get-Process -Name 'Peek Desktop' -ErrorAction SilentlyContinue | Stop-Process -Force
+        Start-Sleep -Milliseconds 500
         $old = Start-Process -FilePath $uninstaller -ArgumentList '/S' -Wait -PassThru
         if ($old.ExitCode -ne 0) { throw "the old uninstaller exited with code $($old.ExitCode)" }
         for ($i = 0; $i -lt 40 -and (Test-Path -LiteralPath $installDir); $i++) {

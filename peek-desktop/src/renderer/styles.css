@@ -15,6 +15,10 @@
 
 * { box-sizing: border-box; }
 
+/* Class rules like `.modal { display: flex }` otherwise beat the UA
+ * `[hidden] { display: none }` rule, which made Cancel look dead. */
+[hidden] { display: none !important; }
+
 html, body {
   margin: 0;
   height: 100%;

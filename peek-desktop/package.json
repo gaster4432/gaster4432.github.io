@@ -10,6 +10,7 @@
   "scripts": {
     "start": "electron .",
     "test:integration": "electron scripts/integration-main.js",
+    "test:install": "sh test/install-test.sh",
     "postinstall": "node scripts/fix-electron.js",
     "helper:build": "cargo build --release --manifest-path native/input-helper/Cargo.toml",
     "dist": "node scripts/fix-electron.js && electron-builder",

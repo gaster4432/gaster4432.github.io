@@ -254,6 +254,9 @@ function createWindow() {
         `(async () => {
           if (!window.peekDesktop || !window.PeekDesktop || !window.PeekDesktop.PeekConnection) return '';
           const d = await window.peekDesktop.diagnostics();
+          // [hidden] must actually hide things even when a class sets display.
+          const banner = document.getElementById('controlBanner');
+          if (!banner || getComputedStyle(banner).display !== 'none') return '';
           return d && d.platform ? d.platform : '';
         })()`,
       ).catch(() => '');

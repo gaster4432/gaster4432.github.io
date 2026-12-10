@@ -34,6 +34,12 @@ for arg in "$@"; do
 done
 
 remove_install() {
+  # A running instance keeps the old build in memory and would keep showing
+  # the old behaviour after the files are replaced. Stop it first.
+  if command -v pkill >/dev/null 2>&1; then
+    pkill -f "$INSTALL_DIR/peek-desktop" 2>/dev/null || true
+    pkill -f "$BIN_DIR/peek-desktop" 2>/dev/null || true
+  fi
   rm -rf "$INSTALL_DIR"
   rm -f "$BIN_DIR/peek-desktop" "$DESKTOP_DIR/peek-desktop.desktop" "$ICON_DIR/peek-desktop.png"
 }
