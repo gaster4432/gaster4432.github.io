@@ -1,28 +1,122 @@
 name: Build Peek Desktop
 
-# Tag a release with:  git tag peek-desktop-v0.1.0 && git push origin peek-desktop-v0.1.0
+# Runs when the desktop app changes. It hashes the build inputs, compares the
+# hash with build-info.json from the most recent Peek Desktop release, and only
+# rebuilds when something actually changed. A rebuild becomes a new patch
+# release for Windows and Linux, and the install manifests are committed back.
 #
-# The job builds the Windows NSIS installer and the Linux zip and
-# attaches them to a DRAFT GitHub release. After publishing the release,
-# run `npm run manifest` in peek-desktop/ and commit the manifests so the
-# install scripts on GitHub Pages point at the new assets.
+# Tags are outputs of this workflow, not triggers: pushing a tag would start a
+# second build of the same thing.
 
 on:
   push:
-    tags:
-      - 'peek-desktop-v*'
+    branches: [main]
+    paths:
+      - 'peek-desktop/**'
+      - '!peek-desktop/latest.json'
+      - '!peek-desktop/latest-linux.txt'
+      - '!peek-desktop/latest-windows.txt'
+      - '.github/workflows/release-peek-desktop.yml'
   workflow_dispatch:
+    inputs:
+      force:
+        description: 'Rebuild even if the source hash matches the last build'
+        type: boolean
+        default: false
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
-  group: release-peek-desktop-${{ github.ref }}
+  group: release-peek-desktop
   cancel-in-progress: false
 
 jobs:
+  prepare:
+    name: Check if a rebuild is needed
+    runs-on: ubuntu-latest
+    outputs:
+      needs_build: ${{ steps.check.outputs.needs_build }}
+      version: ${{ steps.version.outputs.version }}
+      source_hash: ${{ steps.hash.outputs.hash }}
+      previous_hash: ${{ steps.check.outputs.previous_hash }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Hash the build inputs
+        id: hash
+        shell: bash
+        run: |
+          set -euo pipefail
+          files=$(git ls-files -- \
+            'peek-desktop/src' \
+            'peek-desktop/native/input-helper/src' \
+            'peek-desktop/native/input-helper/Cargo.toml' \
+            'peek-desktop/native/input-helper/Cargo.lock' \
+            'peek-desktop/package.json' \
+            'peek-desktop/package-lock.json' \
+            'peek-desktop/electron-builder.yml')
+          hash=$(printf '%s\n' "$files" | while IFS= read -r f; do
+            [ -n "$f" ] || continue
+            printf '%s  %s\n' "$(sha256sum "$f" | cut -d' ' -f1)" "$f"
+          done | sha256sum | cut -d' ' -f1)
+          echo "hash=$hash" >> "$GITHUB_OUTPUT"
+          echo "Build input hash: $hash ($(printf '%s\n' "$files" | wc -l) files)"
+
+      - name: Work out the next version
+        id: version
+        shell: bash
+        run: |
+          set -euo pipefail
+          latest=$(git tag -l 'peek-desktop-v*' --sort=-v:refname | head -n1)
+          if [ -z "$latest" ]; then
+            version=0.1.0
+          else
+            base=${latest#peek-desktop-v}
+            major=${base%%.*}
+            rest=${base#*.}
+            minor=${rest%%.*}
+            patch=${rest#*.}
+            patch=${patch%%-*}
+            version="$major.$minor.$((patch + 1))"
+          fi
+          echo "latest_tag=$latest" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "Latest tag: ${latest:-none} -> next version $version"
+
+      - name: Compare with the last published build
+        id: check
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          HASH: ${{ steps.hash.outputs.hash }}
+          LATEST_TAG: ${{ steps.version.outputs.latest_tag }}
+          FORCE: ${{ inputs.force }}
+        run: |
+          set -euo pipefail
+          prev=""
+          if [ -n "$LATEST_TAG" ] && gh release view "$LATEST_TAG" >/dev/null 2>&1; then
+            tmp=$(mktemp -d)
+            if gh release download "$LATEST_TAG" -p build-info.json -D "$tmp" --clobber 2>/dev/null; then
+              prev=$(node -e "const i=require(process.argv[1]); process.stdout.write(i.sourceHash||'')" "$tmp/build-info.json")
+            fi
+          fi
+          echo "previous_hash=$prev" >> "$GITHUB_OUTPUT"
+          if [ "$prev" = "$HASH" ] && [ "$FORCE" != "true" ]; then
+            echo "needs_build=false" >> "$GITHUB_OUTPUT"
+            echo "Source hash unchanged ($HASH); skipping the build."
+          else
+            echo "needs_build=true" >> "$GITHUB_OUTPUT"
+            echo "Rebuild needed: previous='${prev:-none}' current='$HASH'"
+          fi
+
   build:
     name: Build (${{ matrix.platform }})
+    needs: prepare
+    if: needs.prepare.outputs.needs_build == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -73,9 +167,11 @@ jobs:
           # xvfb: headless display for the Electron tests.
           sudo apt-get install -y libxkbcommon-dev xvfb
 
-      - name: Install dependencies
+      - name: Install dependencies and set the build version
         working-directory: peek-desktop
-        run: npm ci
+        run: |
+          npm ci
+          npm version "${{ needs.prepare.outputs.version }}" --no-git-tag-version --allow-same-version
 
       - name: Build native input helper
         working-directory: peek-desktop
@@ -122,20 +218,83 @@ jobs:
             peek-desktop/dist/*.blockmap
 
   release:
-    name: Draft release
-    if: startsWith(github.ref, 'refs/tags/')
-    needs: build
+    name: Publish release
+    needs: [prepare, build]
+    if: needs.prepare.outputs.needs_build == 'true'
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
       - uses: actions/download-artifact@v4
         with:
-          path: artifacts
+          path: peek-desktop/dist
           merge-multiple: true
 
-      - uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ github.ref_name }}
-          name: Peek Desktop ${{ github.ref_name }}
-          draft: true
-          generate_release_notes: true
-          files: artifacts/*
+      - name: Write build info
+        shell: bash
+        run: |
+          cat > peek-desktop/dist/build-info.json <<EOF
+          {
+            "version": "${{ needs.prepare.outputs.version }}",
+            "sourceHash": "${{ needs.prepare.outputs.source_hash }}",
+            "commit": "${{ github.sha }}",
+            "builtAt": "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          }
+          EOF
+
+      - name: Create the GitHub release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          tag="peek-desktop-v$VERSION"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "Release $tag already exists; refusing to overwrite it."
+            exit 1
+          fi
+          cat > "$RUNNER_TEMP/notes.md" <<EOF
+          Peek Desktop v$VERSION, built from $GITHUB_SHA.
+
+          Windows: download Peek-Desktop-Setup.exe and run it, or
+            irm https://gaster4432.github.io/peek-desktop/install.ps1 | iex
+
+          Linux: curl -fsSL https://gaster4432.github.io/peek-desktop/install.sh | sh
+          EOF
+          gh release create "$tag" --target "$GITHUB_SHA" \
+            --title "Peek Desktop v$VERSION" \
+            --notes-file "$RUNNER_TEMP/notes.md" \
+            peek-desktop/dist/*.exe \
+            peek-desktop/dist/*.zip \
+            peek-desktop/dist/*.blockmap \
+            peek-desktop/dist/build-info.json
+
+      - name: Regenerate the install manifests
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          node peek-desktop/scripts/make-latest-json.mjs --from-release \
+            --version "${{ needs.prepare.outputs.version }}"
+
+      - name: Commit the install manifests
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add peek-desktop/latest.json peek-desktop/latest-linux.txt peek-desktop/latest-windows.txt
+          if git diff --cached --quiet; then
+            echo "Manifests unchanged."
+            exit 0
+          fi
+          git commit -m "chore(desktop): install manifests for v${{ needs.prepare.outputs.version }} [skip ci]"
+          git push

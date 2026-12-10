@@ -1,4 +1,4 @@
-version=0.1.0
+version=0.1.1
 file=Peek-Desktop-Setup.exe
-url=https://github.com/gaster4432/gaster4432.github.io/releases/download/peek-desktop-v0.1.0/Peek-Desktop-Setup.exe
-sha256=42e450da68cba50323c8940742c0b28309eefefed6b55ede21cc8e959a28f4fc
+url=https://github.com/gaster4432/gaster4432.github.io/releases/download/peek-desktop-v0.1.1/Peek-Desktop-Setup.exe
+sha256=81f84082f506dc18ad54446781b91fd73d2a116d96d6a6511741a601e6b4f869

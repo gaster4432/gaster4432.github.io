@@ -64,6 +64,21 @@ This runs two real WebRTC peers (host and guest) in a hidden Electron window
 against a local `peek-node`, and checks the offer/answer, data channels,
 consent messages, remote video track, and the mouse-event round-trip.
 
+## Releasing
+
+Push to `main`. The release workflow hashes the build inputs (`src/`, the
+helper sources and lockfiles, `package.json`, `electron-builder.yml`), compares
+the hash with `build-info.json` from the most recent Peek Desktop release, and
+only rebuilds when something changed. A rebuild:
+
+1. auto-increments the patch version from the latest `peek-desktop-v*` tag,
+2. builds and tests Windows and Linux,
+3. publishes a GitHub Release with both artifacts and `build-info.json`,
+4. regenerates and commits the install manifests.
+
+Tags are created by the workflow, not pushed by hand. Run the workflow manually
+with `force` to rebuild even when the hash matches.
+
 ## Install scripts
 
 - Windows: `irm https://gaster4432.github.io/peek-desktop/install.ps1 | iex`
