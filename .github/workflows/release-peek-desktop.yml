@@ -42,11 +42,13 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
 
-      - name: Install Linux packaging tools
+      - name: Install Linux build tools
         if: matrix.platform == 'linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libarchive-tools rpm
+          # libxkbcommon-dev: enigo's Wayland/libei backend links -lxkbcommon.
+          # libarchive-tools/rpm: electron-builder packaging.
+          sudo apt-get install -y libxkbcommon-dev libarchive-tools rpm
 
       - name: Install dependencies
         working-directory: peek-desktop

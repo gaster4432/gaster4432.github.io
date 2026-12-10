@@ -157,7 +157,7 @@ fi
 if command -v pacman >/dev/null 2>&1; then
   say ""
   say "Arch/SteamOS packages usually needed:"
-  say "  sudo pacman -S --needed pipewire xdg-desktop-portal unzip"
+  say "  sudo pacman -S --needed pipewire xdg-desktop-portal unzip libxkbcommon"
   say "  KDE: xdg-desktop-portal-kde | GNOME: xdg-desktop-portal-gnome | wlroots: xdg-desktop-portal-wlr"
   say "Do not unlock SteamOS's read-only filesystem for this; everything lives in your home directory."
 fi

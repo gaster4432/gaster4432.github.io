@@ -51,6 +51,9 @@ The Linux artifact is a zip of the unpacked app. Build it on Linux (or the CI
 workflow) so the Unix executable bits survive; `install.sh` extracts it into
 `~/.local/share/peek-desktop`.
 
+Linux build prerequisites: Rust, `libxkbcommon-dev` (enigo's libei backend
+links `-lxkbcommon`), plus the Electron dependencies of your distro.
+
 ## Test
 
 ```sh
