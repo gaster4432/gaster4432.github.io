@@ -148,6 +148,16 @@ const sizeSlider = document.getElementById('sizeSlider');
 const countLabel = document.getElementById('countLabel');
 let curSpeed = parseFloat(speedSlider.value) * 1.5;
 
+// The size slider also drives the site-wide background emoji (bounce-emoji.js),
+// so restore the last value here and save it whenever it changes.
+try {
+  const savedSize = parseInt(localStorage.getItem('bounce_emoji_size'), 10);
+  if (savedSize) {
+    baseSize = Math.max(16, Math.min(80, savedSize));
+    sizeSlider.value = String(baseSize);
+  }
+} catch (e) {}
+
 function createBall(x, y, vx, vy, size) {
   return { x, y, vx, vy, size, emoji, hue: party ? Math.floor(Math.random() * 360) : 0 };
 }
@@ -273,6 +283,7 @@ $('speedDown').onclick = () => { speedSlider.value = Math.max(0.5, parseFloat(sp
 
 function applySize() {
   baseSize = parseInt(sizeSlider.value);
+  try { localStorage.setItem('bounce_emoji_size', String(baseSize)); } catch (e) {}
   for (const b of balls) b.size = baseSize;
 }
 sizeSlider.oninput = applySize;
