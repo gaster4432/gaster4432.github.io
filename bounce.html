@@ -127,6 +127,15 @@ let showTrail = false;
 let party = false;
 let soundOn = true;
 let emoji = '🐱';
+// The full Bouncing Cat project is the source of the site-wide background
+// emoji: whatever was picked here last is what every other project bounces.
+try {
+  const savedEmoji = localStorage.getItem('bounce_emoji');
+  if (savedEmoji) {
+    emoji = savedEmoji;
+    document.getElementById('emojiInput').value = savedEmoji;
+  }
+} catch (e) {}
 let baseSize = 36;
 let bounces = 0;
 let bestBounces = parseInt(localStorage.getItem('bounce_best') || '0', 10) || 0;
@@ -272,6 +281,7 @@ $('sizeDown').onclick = () => { sizeSlider.value = Math.max(16, parseInt(sizeSli
 
 $('emojiInput').oninput = () => {
   emoji = $('emojiInput').value || '🐱';
+  try { localStorage.setItem('bounce_emoji', emoji); } catch (e) {}
   for (const b of balls) b.emoji = emoji;
 };
 
