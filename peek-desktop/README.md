@@ -86,6 +86,16 @@ with `force` to rebuild even when the hash matches.
 
 Both read the manifest from GitHub Pages, verify SHA256, and install per-user.
 
+## Updates
+
+The app reads `latest.json` at start and every six hours. A newer build is
+downloaded from the GitHub release, checked against its SHA-256 and installed
+when the user clicks "Restart and update" or closes the app. Windows runs the
+NSIS installer silently; Linux swaps the install folder. Development runs never
+update. Builds are not code signed, so this trusts the repository and the site.
+
+Closing the window ends the process.
+
 ## Control model
 
 - The guest can only **request** control.

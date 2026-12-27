@@ -292,3 +292,6 @@ main { max-width: 1040px; margin: 0 auto; padding: 30px 22px 60px; }
   main { padding: 20px 14px 40px; }
   .code-row code { font-size: 24px; letter-spacing: 5px; }
 }
+
+.update-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; padding: 10px 14px; border: 1px solid currentColor; border-radius: 10px; }
+.update-bar[hidden] { display: none; }

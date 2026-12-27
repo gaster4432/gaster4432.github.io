@@ -327,6 +327,16 @@ window.PeekDesktop = window.PeekDesktop || {};
     show('homeView');
   }
 
+  function onUpdateState(s) {
+    const ready = s?.status === 'ready';
+    $('updateBar').hidden = !ready && s?.status !== 'downloading';
+    $('updateBtn').hidden = !ready;
+    if ($('updateBar').hidden) return;
+    $('updateText').textContent = ready
+      ? `Version ${s.version} is ready. It also installs when you close Peek.`
+      : `Downloading version ${s.version}…`;
+  }
+
   // ── wiring ─────────────────────────────────────────────
   async function init() {
     state.info = await window.peekDesktop.info();
@@ -350,6 +360,10 @@ window.PeekDesktop = window.PeekDesktop || {};
     updateHelperPill(state.info.control);
 
     window.peekDesktop.onHelperState(updateHelperPill);
+
+    window.peekDesktop.onUpdateState(onUpdateState);
+    onUpdateState(await window.peekDesktop.updateState());
+    $('updateBtn').addEventListener('click', () => window.peekDesktop.restartToUpdate());
 
     window.peekDesktop.onConsentChanged((s) => {
       if (state.mode !== 'host') return;

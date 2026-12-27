@@ -22,6 +22,10 @@ contextBridge.exposeInMainWorld('peekDesktop', {
   controlEvent: (event) => ipcRenderer.send('control:event', event),
   logError: (scope, message) => ipcRenderer.send('app:log-error', scope, message),
 
+  updateState: () => ipcRenderer.invoke('update:state'),
+  restartToUpdate: () => ipcRenderer.send('update:restart'),
+  onUpdateState: (cb) => subscribe('update:state', cb),
+
   getSettings: () => ipcRenderer.invoke('settings:get'),
   setSettings: (patch) => ipcRenderer.invoke('settings:set', patch),
 

@@ -4,13 +4,14 @@ const os = require('node:os');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const {
-  app, BrowserWindow, ipcMain, dialog, globalShortcut, Menu, Tray, nativeImage, screen,
+  app, BrowserWindow, ipcMain, dialog, globalShortcut, Menu, Tray, nativeImage, screen, net,
 } = require('electron');
 
 const { loadSettings, saveSettings } = require('./settings');
 const { ConsentGate } = require('./consent');
 const { InputBridge } = require('./input-bridge');
 const capture = require('./capture');
+const { Updater } = require('./updater');
 
 const KILL_HOTKEY = 'CommandOrControl+Alt+Shift+Q';
 
@@ -24,7 +25,7 @@ if (process.env.PEEK_SMOKE === '1') {
 
 let mainWindow = null;
 let tray = null;
-let quitting = false;
+let updater = null;
 const consent = new ConsentGate();
 const input = new InputBridge();
 
@@ -83,7 +84,7 @@ function updateTray() {
       click: () => revokeControl('tray'),
     },
     { type: 'separator' },
-    { label: 'Quit', click: () => { quitting = true; app.quit(); } },
+    { label: 'Quit', click: () => app.quit() },
   ]));
 }
 
@@ -281,6 +282,14 @@ function installIpc() {
     if (safe) injectControlEvent(safe);
   });
 
+  ipcMain.handle('update:state', () => updater?.state || { status: 'idle' });
+  ipcMain.on('update:restart', () => {
+    if (consent.granted || !updater?.install({ relaunch: true })) return;
+    // Lets the relaunched app take the lock while this one is still exiting.
+    app.releaseSingleInstanceLock();
+    app.quit();
+  });
+
   ipcMain.handle('settings:get', () => loadSettings());
   ipcMain.handle('settings:set', (_e, patch) => saveSettings(patch));
 }
@@ -332,8 +341,25 @@ function createWindow() {
     });
   }
 
-  mainWindow.on('close', () => { quitting = true; });
   mainWindow.on('closed', () => { mainWindow = null; });
+}
+
+function startUpdater() {
+  // Development runs and the CI smoke test never update themselves.
+  if (!app.isPackaged || process.env.PEEK_SMOKE === '1') return;
+  updater = new Updater({
+    version: app.getVersion(),
+    platform: process.platform,
+    arch: process.arch,
+    execPath: process.execPath,
+    downloadDir: path.join(app.getPath('userData'), 'updates'),
+    fetch: (url, options) => net.fetch(url, options),
+    onState: (state) => sendToRenderer('update:state', state),
+    onError: (err) => logError('update', err.message),
+  });
+  updater.cleanUp();
+  updater.check();
+  setInterval(() => updater.check(), 6 * 60 * 60 * 1000).unref?.();
 }
 
 function createTray() {
@@ -381,6 +407,7 @@ if (!gotLock) {
       }
     };
     input.start();
+    startUpdater();
 
     // On Wayland global shortcuts often need the desktop portal; if this
     // fails the tray menu and the in-app button are still there.
@@ -398,9 +425,19 @@ if (!gotLock) {
   app.on('window-all-closed', () => app.quit());
 
   app.on('before-quit', () => {
-    quitting = true;
     revokeControl('quit');
     input.quit();
     globalShortcut.unregisterAll();
+  });
+
+  app.on('will-quit', () => {
+    updater?.install();
+    tray?.destroy();
+    tray = null;
+    // Closing the app must end the process. Electron's own teardown can leave
+    // it running with no window or tray, so end it here. Everything worth
+    // keeping is already written, and the input helper releases all keys when
+    // its stdin closes. The smoke test needs a clean exit code.
+    if (process.env.PEEK_SMOKE !== '1') process.kill(process.pid, 'SIGKILL');
   });
 }
