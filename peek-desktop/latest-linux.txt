@@ -1,4 +1,4 @@
-version=0.1.7
-file=Peek-Desktop-0.1.7-x64.zip
-url=https://github.com/gaster4432/gaster4432.github.io/releases/download/peek-desktop-v0.1.7/Peek-Desktop-0.1.7-x64.zip
-sha256=53ccd4bfcc4cda9d36734cfba70c939ac43ab8b4f3e0f0201657774b949b7fda
+version=0.1.8
+file=Peek-Desktop-0.1.8-x64.zip
+url=https://github.com/gaster4432/gaster4432.github.io/releases/download/peek-desktop-v0.1.8/Peek-Desktop-0.1.8-x64.zip
+sha256=9fd5cd72924276f02682f9cb457e0d16864d10c624915f83c6d795019d69c420
