@@ -192,6 +192,7 @@ const AUTH_ERRORS = {
   timeout: 'The server took too long to answer.',
   credentials_required: 'Enter a username and password.',
   bad_password: 'That password does not match.',
+  password_required: 'Enter your password to change your username.',
   username_taken: 'That username is already taken.',
   sec_expired: 'The 60 second window expired — try again.',
   sec_mismatch: 'That registration did not match.',
@@ -469,6 +470,8 @@ function openAccountModal() {
     paintAvatar($('meAvatarPreview'), me.username, me.avatar);
     $('avatarUrlEdit').value = me.avatar && /^https?:/i.test(me.avatar) ? me.avatar : '';
     $('profileUsername').value = me.username;
+    $('profilePassword').value = '';
+    syncProfilePassword();
     $('personaSummary').textContent = personaReserveTokens > 0
       ? `Set (${Math.round(personaReserveTokens * budget.charsPerToken)} characters of context)`
       : 'Not set — characters get no extra context';
@@ -551,6 +554,15 @@ async function doRegister() {
 
 /* --- profile editing --- */
 
+function isRename(name) {
+  return !!me && !!name && name.toLowerCase() !== me.username.toLowerCase();
+}
+
+function syncProfilePassword() {
+  const rename = isRename($('profileUsername').value.trim());
+  $('profilePasswordRow').classList.toggle('hidden', !rename);
+}
+
 async function saveProfile() {
   const username = $('profileUsername').value.trim();
   const url = $('avatarUrlEdit').value.trim();
@@ -558,16 +570,34 @@ async function saveProfile() {
 
   if (!isUsableAvatar(source)) return setProfileStatus('That image could not be used.');
 
+  // The password is salted with the username, so renaming means deriving
+  // both the old verifier and the new one.
+  const change = { username, avatar: source };
+  const rename = isRename(username);
+  if (rename) {
+    const password = $('profilePassword').value;
+    if (!password) return setProfileStatus(AUTH_ERRORS.password_required);
+    setProfileStatus('Checking…');
+    change.currentVerifier = await Passwords.derive(me.username, password);
+    change.newVerifier = await Passwords.derive(username, password);
+  }
+
   setProfileStatus('Saving…');
   const r = await api('/api/auth/profile', {
     // POST, not PUT: the worker's CORS preflight only allows
     // "GET, POST, OPTIONS", so a cross-origin PUT never leaves the browser.
     method: 'POST',
-    body: JSON.stringify({ username, avatar: source }),
+    body: JSON.stringify(change),
   });
   if (!r.ok) return setProfileStatus(authMessage(r.data, 'Could not save.'));
 
+  if (rename) {
+    $('profilePassword').value = '';
+    if (storedCredentialsExist()) saveCredentials(r.data.username, change.newVerifier);
+  }
+
   me = { id: me.id, username: r.data.username, avatar: r.data.avatar || '' };
+  syncProfilePassword();
   paintAvatar($('meAvatar'), me.username, me.avatar);
   paintAvatar($('meAvatarPreview'), me.username, me.avatar);
   renderAuth();
@@ -836,6 +866,8 @@ function bindAuthUI() {
   $('logoutBtn').onclick = signOut;
   $('profileSaveBtn').onclick = saveProfile;
   $('profileUsername').addEventListener('keydown', (e) => { if (e.key === 'Enter') saveProfile(); });
+  $('profileUsername').addEventListener('input', syncProfilePassword);
+  $('profilePassword').addEventListener('keydown', (e) => { if (e.key === 'Enter') saveProfile(); });
   $('avatarUrlEdit').addEventListener('input', (e) => {
     const v = e.target.value.trim();
     const preview = $('meAvatarPreview');

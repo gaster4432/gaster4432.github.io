@@ -349,7 +349,8 @@ $('volumeSlider').oninput = () => {
 };
 
 // ─── Load SF2 ───
-const CACHE_NAME = 'sf2-piano-v1';
+// v1 may hold the Git LFS pointer text that used to be served instead.
+const CACHE_NAME = 'sf2-piano-v2';
 const SF2_URL = 'nes-soundfont.sf2';
 
 async function getCachedSF2() {
@@ -359,6 +360,9 @@ async function getCachedSF2() {
   const resp = await fetch(SF2_URL);
   if (!resp.ok) throw new Error('fetch failed: ' + resp.status);
   const buf = await resp.arrayBuffer();
+  // Never cache something that is not a SoundFont, or it sticks for good.
+  if (new TextDecoder().decode(buf.slice(0, 4)) !== 'RIFF') throw new Error('not a SoundFont');
+  caches.delete('sf2-piano-v1');
   cache.put(SF2_URL, new Response(buf));
   return buf;
 }

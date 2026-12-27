@@ -82,10 +82,18 @@ window.PeekDesktop = window.PeekDesktop || {};
 
   // ── host control ─────────────────────────────────────────
   async function onControlRequest() {
-    if (!state.conn) return;
+    const conn = state.conn;
+    const channel = conn?.control;
+    if (!channel) return;
     const out = await window.peekDesktop.requestConsent();
-    if (out && out.granted) state.conn.grantControl();
-    else state.conn.denyControl(out?.reason || 'host-declined');
+    // The dialog can outlive the viewer who asked. An answer to it must never
+    // reach whoever is connected now.
+    const stale = state.conn !== conn || conn.control !== channel;
+    if (out && out.granted) {
+      if (stale || !conn.grantControl()) window.peekDesktop.revokeConsent();
+    } else if (!stale) {
+      conn.denyControl(out?.reason || 'host-declined');
+    }
   }
 
   function onInput(event) {
@@ -241,6 +249,7 @@ window.PeekDesktop = window.PeekDesktop || {};
       onControlRequest,
       onControlState,
       onInput,
+      onPeerReset: () => window.peekDesktop.revokeConsent(),
     });
     state.conn = conn;
 

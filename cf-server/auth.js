@@ -368,7 +368,7 @@ async function handleProfileUpdate(request, env, json, user) {
 
   const body = await request.json().catch(() => ({}));
   const current = await env.AUTH_DB.prepare(
-    "SELECT username FROM users WHERE id = ?"
+    "SELECT username, username_lc, verifier_hash FROM users WHERE id = ?"
   )
     .bind(user.id)
     .first();
@@ -389,20 +389,41 @@ async function handleProfileUpdate(request, env, json, user) {
     return json({ error: "invalid_avatar" }, 400);
   }
 
-  try {
-    if (hasAvatarField) {
-      await env.AUTH_DB.prepare(
-        "UPDATE users SET username = ?1, username_lc = ?4, avatar = ?2, updated_at = datetime('now') WHERE id = ?3"
-      )
-        .bind(nextName, avatar, user.id, nextName.toLowerCase())
-        .run();
-    } else {
-      await env.AUTH_DB.prepare(
-        "UPDATE users SET username = ?1, username_lc = ?2, updated_at = datetime('now') WHERE id = ?3"
-      )
-        .bind(nextName, nextName.toLowerCase(), user.id)
-        .run();
+  // The client salts the password with the username, so a new name needs a new
+  // verifier, stored in the same statement. A case change keeps the same salt.
+  let nextVerifierHash = null;
+  if (current && nextName.toLowerCase() !== current.username_lc) {
+    const currentVerifier = String(body.currentVerifier ?? "");
+    const newVerifier = String(body.newVerifier ?? "");
+    if (!VERIFIER_RE.test(currentVerifier) || !VERIFIER_RE.test(newVerifier)) {
+      return json({ error: "password_required" }, 400);
     }
+
+    const rl = await rateLimit(env, `rename:${user.id}`, 60, 5);
+    if (!rl.ok) {
+      return json({ error: "rate_limited", retryAfter: rl.resetIn }, 429);
+    }
+
+    nextVerifierHash = await sha256Hex(newVerifier);
+    // The second test repairs accounts renamed before this check existed:
+    // their hash still belongs to the old name, so going back to it proves
+    // the password.
+    const proven =
+      timingSafeEqual(await sha256Hex(currentVerifier), current.verifier_hash) ||
+      timingSafeEqual(nextVerifierHash, current.verifier_hash);
+    if (!proven) return json({ error: "bad_password" }, 401);
+  }
+
+  try {
+    await env.AUTH_DB.prepare(
+      `UPDATE users SET username = ?1, username_lc = ?2,
+                        avatar = COALESCE(?3, avatar),
+                        verifier_hash = COALESCE(?4, verifier_hash),
+                        updated_at = datetime('now')
+       WHERE id = ?5`
+    )
+      .bind(nextName, nextName.toLowerCase(), avatar, nextVerifierHash, user.id)
+      .run();
   } catch (error) {
     if (String(error).includes("UNIQUE")) {
       return json({ error: "username_taken" }, 409);

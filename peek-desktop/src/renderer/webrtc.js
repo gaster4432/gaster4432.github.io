@@ -18,6 +18,7 @@ window.PeekDesktop = window.PeekDesktop || {};
       this.onStatus = opts.onStatus || (() => {});
       this.onControlState = opts.onControlState || (() => {});
       this.onControlRequest = opts.onControlRequest || (() => {});
+      this.onPeerReset = opts.onPeerReset || (() => {});
       this.onInput = opts.onInput || (() => {});
       this.onError = opts.onError || (() => {});
 
@@ -77,8 +78,7 @@ window.PeekDesktop = window.PeekDesktop || {};
     }
 
     async buildHostPc(negotiation) {
-      this.closePc();
-      this.endControl('new-negotiation');
+      this.closePc('new-negotiation');
       const pc = this.newPc();
       this.pc = pc;
 
@@ -281,21 +281,23 @@ window.PeekDesktop = window.PeekDesktop || {};
       }
     }
 
-    closePc() {
+    // A grant belongs to one viewer, so it ends before that peer is dropped.
+    closePc(reason = 'closed') {
+      // Has to run first: it does nothing once controlGranted is cleared.
+      this.endControl(reason);
+      // Unconditional: consent can be allowed in main while no channel holds it.
+      if (this.role === 'host') this.onPeerReset();
       if (this.pc) {
         try { this.pc.close(); } catch {}
       }
       this.pc = null;
       this.control = null;
       this.pointer = null;
-      this.controlGranted = false;
-      this.stopPing();
     }
 
     async close() {
       if (this.closed) return;
       this.closed = true;
-      this.endControl('closed');
       this.closePc();
       await this.signal.close().catch(() => {});
     }
